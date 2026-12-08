@@ -1,0 +1,23 @@
+configuration:
+  ha_url:
+    name: Home Assistant URL
+    description: >-
+      Where the relay sends uploads. The default suits a standard install. If Home Assistant serves HTTPS itself, use
+      its HTTPS address and port, e.g. https://homeassistant.example.com:8443.
+  ha_token:
+    name: Access token
+    description: >-
+      A long-lived access token (your Home Assistant profile → Security). The Cloud Weather Proxy integration only
+      accepts uploads that carry one.
+  verify_tls:
+    name: Check Home Assistant's certificate
+    description: >-
+      Leave on when the URL's hostname matches the certificate. Turn off only if you must use an address the
+      certificate doesn't cover, such as an IP address.
+  log_requests:
+    name: Log uploads
+    description: >-
+      Write each upload to the app log, for troubleshooting. Weather Underground uploads include the station's
+      password in the address, so turn this off again afterwards.
+network:
+  80/tcp: Weather station uploads (HTTP)

@@ -53,6 +53,17 @@ project does **not** modify or redistribute the upstream software itself.
   Redis); Paperless itself is unmodified. Paperless-ngx is GPL-3.0 licensed.
 - For official support: <https://docs.paperless-ngx.com>.
 
+## Weather Station Relay app
+
+- Not affiliated with, endorsed by, or supported by the **Caddy project**,
+  Weather Underground, Weathercloud, or the Cloud Weather Proxy integration.
+- "Caddy", "Weather Underground", "Weathercloud" and related names and logos
+  belong to their respective owners, used only to describe what the app runs or
+  works with. No trademark ownership or endorsement is claimed or implied.
+- Wraps the official `caddy` image, unmodified; a small start script only
+  writes Caddy's configuration from the app options.
+- For official Caddy support: <https://caddyserver.com>.
+
 ## Immich Memories app
 
 - Not affiliated with, endorsed by, or supported by the **Immich project** or
