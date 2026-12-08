@@ -1,7 +1,7 @@
 # Home Assistant app configuration for Paperless-ngx
 # Docs: https://developers.home-assistant.io/docs/apps/configuration
 name: Paperless-ngx
-version: "0.1.1"
+version: "0.2.0"
 slug: paperless_ngx
 description: >-
   Paperless-ngx — scan, OCR, index and archive your documents: receipts,
@@ -18,15 +18,22 @@ init: false
 startup: application
 boot: auto
 
-# Ingress serves apps under a changing subpath, which Paperless's subpath
-# support (a fixed PAPERLESS_FORCE_SCRIPT_NAME) can't follow, so it isn't used.
-# Reach it on the LAN at :8000, or behind your reverse proxy / tunnel (set
-# "url" below when you do).
+# Home Assistant ingress: the sidebar panel and the Open Web UI button open
+# Paperless inside Home Assistant, wherever you reach Home Assistant from.
+# hassio_api lets the app read its own ingress path from the Supervisor.
+ingress: true
+ingress_port: 8099
+ingress_stream: true
+panel_icon: mdi:file-document-multiple
+panel_title: Paperless
+hassio_api: true
+
+# Direct access on the LAN, e.g. for the API, the mobile apps or scanners.
+# Remove the port mapping in the app's Network settings if you don't need it.
 ports:
   8000/tcp: 8000
 ports_description:
-  8000/tcp: Web interface and API
-webui: http://[HOST]:[PORT:8000]
+  8000/tcp: Web interface and API (not needed for ingress)
 watchdog: tcp://[HOST]:[PORT:8000]
 
 # /data (private, backed up) holds the database, documents and search index.

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0
+
+- **Home Assistant ingress.** Paperless now opens inside Home Assistant (sidebar
+  panel and **Open Web UI**), so it works wherever you reach Home Assistant, with
+  no extra port forwarding. Port `8000` keeps working on the LAN for the API,
+  mobile apps and scanners.
+- A small nginx in the container is the front door for both. Paperless itself
+  now listens on localhost only.
+
 ## 0.1.1 — 2026-12-08
 
 - Updated to the latest upstream release: **v3.5.1** (tracks the `latest` tag).

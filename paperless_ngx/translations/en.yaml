@@ -2,8 +2,8 @@ configuration:
   url:
     name: Public URL
     description: >-
-      The address you open Paperless at from outside the LAN, e.g. https://paperless.example.com. Needed behind a
-      reverse proxy or tunnel so logins pass Paperless's CSRF check. Leave empty if you only use http://<ha-ip>:8000.
+      Only if you publish port 8000 through your own reverse proxy or tunnel, e.g. https://paperless.example.com, so
+      logins pass Paperless's CSRF check there. Not needed for ingress or http://<ha-ip>:8000.
   ocr_language:
     name: OCR language(s)
     description: >-
@@ -41,4 +41,4 @@ configuration:
       Any other Paperless setting from its docs, one per line as PAPERLESS_NAME=value, e.g.
       PAPERLESS_CONSUMER_DELETE_DUPLICATES=true.
 network:
-  8000/tcp: Web interface and API
+  8000/tcp: Web interface and API on the LAN (not needed for ingress)

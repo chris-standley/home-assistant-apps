@@ -1,0 +1,6 @@
+#!/command/with-contenv /usr/bin/bash
+# shellcheck shell=bash
+# The front door: Home Assistant ingress on 8099 and direct access on 8000,
+# both proxied to Paperless on 127.0.0.1:8001. init-ha-options writes the
+# config, because it depends on this app's ingress path.
+exec nginx -c /run/paperless-nginx.conf -g 'daemon off;'
