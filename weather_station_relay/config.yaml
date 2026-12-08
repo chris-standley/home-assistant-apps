@@ -1,7 +1,7 @@
 # Home Assistant app configuration for Weather Station Relay
 # Docs: https://developers.home-assistant.io/docs/apps/configuration
 name: Weather Station Relay
-version: "0.1.1"
+version: "0.2.0"
 slug: weather_station_relay
 description: >-
   Catches a weather station's Weather Underground / Weathercloud uploads on
@@ -32,11 +32,13 @@ watchdog: tcp://[HOST]:[PORT:80]
 
 options:
   ha_url: http://homeassistant:8123
+  webhook_id: ""
   ha_token: ""
   verify_tls: true
   log_requests: false
 schema:
   ha_url: url
-  ha_token: password
+  webhook_id: password?
+  ha_token: password?
   verify_tls: bool
   log_requests: bool
