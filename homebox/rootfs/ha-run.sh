@@ -24,6 +24,17 @@ set_env() {
   fi
 }
 
+# Homebox needs a stable secret ("pepper") for hashing API keys; changing it
+# invalidates every issued key. Generate it once and keep it with the data.
+PEPPER_FILE=/data/api_key_pepper
+if [ ! -s "$PEPPER_FILE" ]; then
+  umask 077
+  head -c 48 /dev/urandom | base64 | tr -d '\n' > "$PEPPER_FILE"
+  echo "[homebox-app] generated a new API key pepper"
+fi
+HBOX_AUTH_API_KEY_PEPPER="$(cat "$PEPPER_FILE")"
+export HBOX_AUTH_API_KEY_PEPPER
+
 set_env HBOX_OPTIONS_ALLOW_REGISTRATION allow_registration
 set_env HBOX_OPTIONS_AUTO_INCREMENT_ASSET_ID auto_increment_asset_id
 set_env HBOX_WEB_MAX_UPLOAD_SIZE max_upload_size_mb

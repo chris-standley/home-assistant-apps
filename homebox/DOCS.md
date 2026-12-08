@@ -46,8 +46,9 @@ rather than opening the port to the internet.
 
 ## Storage and backups
 
-Everything lives in the app's private `/data` folder — the SQLite database and
-all attachments. It's part of Home Assistant's backups, so it's in your nightly
+Everything lives in the app's private `/data` folder — the SQLite database, all
+attachments, and the secret used to hash API keys (generated on first start;
+don't delete it, or existing API keys stop working). It's part of Home Assistant's backups, so it's in your nightly
 and off-site backups automatically.
 
 ## API

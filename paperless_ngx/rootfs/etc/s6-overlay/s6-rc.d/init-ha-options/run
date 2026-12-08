@@ -56,7 +56,7 @@ if opts.get("admin_user") and opts.get("admin_password"):
     put("PAPERLESS_ADMIN_MAIL", opts.get("admin_email"))
     log(f"will create admin '{opts['admin_user']}' if it doesn't exist")
 
-# Anything else from the docs, e.g. PAPERLESS_OCR_MODE=skip.
+# Anything else from the docs, e.g. PAPERLESS_CONSUMER_DELETE_DUPLICATES=true.
 for entry in opts.get("env_vars") or []:
     name, sep, value = entry.partition("=")
     name = name.strip()

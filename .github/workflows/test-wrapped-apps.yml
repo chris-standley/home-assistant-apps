@@ -44,7 +44,8 @@ jobs:
           # The option reached Homebox: sign-ups are reported as closed.
           curl -fsS http://localhost:7745/api/v1/status | jq -e '.allowRegistration == false'
           curl -fsS -o /dev/null http://localhost:7745/
-          test -f "$RUNNER_TEMP/data/homebox.db"
+          sudo test -f "$RUNNER_TEMP/data/homebox.db"
+          sudo test -s "$RUNNER_TEMP/data/api_key_pepper"
       - name: Logs
         if: always()
         run: docker logs hb || true
@@ -61,7 +62,7 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/data" "$RUNNER_TEMP/share"
           cat > "$RUNNER_TEMP/data/options.json" <<'JSON'
-          {"url": "", "ocr_language": "eng", "admin_user": "ci", "admin_password": "ci-test-password", "consumer_polling": false, "consumer_recursive": false, "env_vars": ["PAPERLESS_OCR_MODE=skip"]}
+          {"url": "", "ocr_language": "eng", "admin_user": "ci", "admin_password": "ci-test-password", "consumer_polling": false, "consumer_recursive": false, "env_vars": ["PAPERLESS_CONSUMER_DELETE_DUPLICATES=true"]}
           JSON
           docker run -d --name pl -p 8000:8000 -e TZ=Europe/London \
             -v "$RUNNER_TEMP/data:/data" -v "$RUNNER_TEMP/share:/share" test-paperless
@@ -76,8 +77,12 @@ jobs:
       - name: Check Redis, admin and storage
         run: |
           set -euo pipefail
-          docker logs pl 2>&1 | grep -q "\[init-redis-wait\] Redis ready"
-          docker logs pl 2>&1 | grep -q "\[init-ha-options\] done"
+          docker logs pl > /tmp/pl.log 2>&1
+          grep -q "\[init-ha-options\] done" /tmp/pl.log
+          grep -q "\[init-redis-wait\] Redis ready" /tmp/pl.log
+          grep -q "Connected to redis://127.0.0.1:6379" /tmp/pl.log
+          # No configuration warnings from Paperless's system checks.
+          ! grep -q "System check identified some issues" /tmp/pl.log
           # The admin from the options can use the API.
           curl -fsS -u ci:ci-test-password http://localhost:8000/api/documents/ | jq -e '.count == 0'
           # Data and the secret key land in /data; the consume folder in /share.

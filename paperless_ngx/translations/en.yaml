@@ -39,6 +39,6 @@ configuration:
     name: Extra settings
     description: >-
       Any other Paperless setting from its docs, one per line as PAPERLESS_NAME=value, e.g.
-      PAPERLESS_OCR_MODE=skip.
+      PAPERLESS_CONSUMER_DELETE_DUPLICATES=true.
 network:
   8000/tcp: Web interface and API
