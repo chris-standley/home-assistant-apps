@@ -4,7 +4,7 @@ Run [Paperless-ngx](https://docs.paperless-ngx.com/) — scan, OCR, index and
 archive your documents — as a Home Assistant app, wrapping the **official**
 `ghcr.io/paperless-ngx/paperless-ngx` image.
 
-- **Web UI / API:** port `8000` (LAN)
+- **Web UI:** Home Assistant ingress (sidebar / Open Web UI); port `8000` on the LAN for the API
 - **Data:** the app's own `/data` folder (database, documents, search index) —
   included in Home Assistant backups
 - **Drop folder:** `share/paperless/consume` (scanners, the Samba app)

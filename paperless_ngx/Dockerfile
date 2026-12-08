@@ -15,24 +15,30 @@ FROM ${BUILD_FROM}
 
 # Paperless needs Redis. Rather than a second app, run it in this container as
 # one more s6 service (the upstream image is already built on s6-overlay).
+# nginx is the front door for Home Assistant ingress and the direct port.
 RUN set -eux \
     && apt-get update \
-    && apt-get install --yes --quiet --no-install-recommends redis-server \
-    && rm -rf /var/lib/apt/lists/*
+    && apt-get install --yes --quiet --no-install-recommends redis-server nginx \
+    && rm -rf /var/lib/apt/lists/* /etc/nginx/sites-enabled/*
 
 # Our s6 additions, merged into upstream's service tree:
 #   init-ha-options  maps app options -> PAPERLESS_* (runs before init-env-file)
 #   svc-redis        local Redis on 127.0.0.1 (init-wait-for-redis waits on it)
+#   svc-nginx        ingress on 8099 and direct access on 8000, both proxied to
+#                    Paperless itself, which listens on 127.0.0.1:8001 only
 COPY rootfs/ /
 RUN chmod 0755 \
       /etc/s6-overlay/s6-rc.d/init-ha-options/run \
-      /etc/s6-overlay/s6-rc.d/svc-redis/run
+      /etc/s6-overlay/s6-rc.d/svc-redis/run \
+      /etc/s6-overlay/s6-rc.d/svc-nginx/run
 
 # Storage:
 #   /data                     the app's private folder (backed up): database,
 #                             search index, the documents and the secret key
 #   /share/paperless/consume  drop folder for scanners and the Samba share
 ENV PAPERLESS_REDIS=redis://127.0.0.1:6379 \
+    PAPERLESS_BIND_ADDR=127.0.0.1 \
+    PAPERLESS_PORT=8001 \
     PAPERLESS_DATA_DIR=/data/paperless/data \
     PAPERLESS_MEDIA_ROOT=/data/paperless/media \
     PAPERLESS_CONSUMPTION_DIR=/share/paperless/consume

@@ -22,7 +22,7 @@ the same container as one more service, listening on localhost only.
 3. In **Configuration**, set **Admin username** and **Admin password**, then
    start the app. The first start runs database migrations — give it a minute
    or two.
-4. Open `http://<your-ha-ip>:8000` and log in. Then clear **Admin password**
+4. Click **Open Web UI** (or turn on **Show in sidebar**) and log in. Then clear **Admin password**
    from the options (the account stays) and change the password in Paperless if
    you like.
 
@@ -42,7 +42,7 @@ the same container as one more service, listening on localhost only.
 
 | Option | What it does |
 | --- | --- |
-| **Public URL** | The address you use from outside, e.g. `https://paperless.example.com`. Needed behind a proxy or tunnel so logins pass the CSRF check. |
+| **Public URL** | Only if you also publish port 8000 through your own reverse proxy or tunnel, e.g. `https://paperless.example.com`, so logins pass the CSRF check there. Not needed for ingress. |
 | **OCR language(s)** | Tesseract codes joined with `+`, e.g. `eng` or `eng+deu`. |
 | **Admin username / password / email** | Creates the admin on start if it doesn't exist yet. Clear the password afterwards. |
 | **Filename format** | How stored files are named, e.g. `{{ created_year }}/{{ correspondent }}/{{ title }}`. |
@@ -55,9 +55,19 @@ time zone follows Home Assistant's.
 
 ## Access
 
-Ingress isn't used: Paperless can live under a fixed subpath, but not the
-changing one ingress uses. Use port `8000` on the LAN, or your reverse proxy /
-tunnel (set **Public URL**) from outside.
+- **Ingress (recommended):** **Open Web UI** on the app page, or the
+  **Paperless** sidebar entry once **Show in sidebar** is on. It opens inside
+  Home Assistant, so it works wherever Home Assistant does — at home, through
+  your remote access, and in the companion app. You still log in to Paperless
+  itself.
+- **Direct:** `http://<your-ha-ip>:8000` on the LAN, for the REST API (e.g. an
+  assistant filing documents), the Paperless mobile apps and scanners. If you
+  don't need it, remove the port in the app's **Network** settings.
+
+Under the hood Paperless runs under this app's ingress path, and a small nginx
+in the container serves both ways in. On the direct port it accepts addresses
+with or without that path, and it never passes on Home Assistant user headers
+from outside.
 
 ## Storage and backups
 

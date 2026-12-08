@@ -68,7 +68,10 @@ jobs:
           cat > "$RUNNER_TEMP/data/options.json" <<'JSON'
           {"url": "", "ocr_language": "eng", "admin_user": "ci", "admin_password": "ci-test-password", "consumer_polling": false, "consumer_recursive": false, "env_vars": ["PAPERLESS_CONSUMER_DELETE_DUPLICATES=true"]}
           JSON
-          docker run -d --name pl -p 8000:8000 -e TZ=Europe/London \
+          # HA_INGRESS_ENTRY / HA_INGRESS_ALLOW stand in for the Supervisor:
+          # a fixed ingress path, and the ingress port open to the test.
+          docker run -d --name pl -p 8000:8000 -p 8099:8099 -e TZ=Europe/London \
+            -e HA_INGRESS_ENTRY=/api/hassio_ingress/ci-Token_123 -e HA_INGRESS_ALLOW=all \
             -v "$RUNNER_TEMP/data:/data" -v "$RUNNER_TEMP/share:/share" test-paperless
       - name: Wait for the web UI
         run: |
@@ -94,6 +97,42 @@ jobs:
           sudo test -d "$RUNNER_TEMP/data/paperless/data"
           sudo test -d "$RUNNER_TEMP/data/paperless/media/documents/originals"
           sudo test -d "$RUNNER_TEMP/share/paperless/consume"
+      - name: Ingress - log in the way a browser does through Home Assistant
+        run: |
+          set -euo pipefail
+          P=/api/hassio_ingress/ci-Token_123
+          # What the Supervisor sends: prefix stripped, the browser's Host,
+          # and the original scheme in X-Forwarded-Proto.
+          H=(-H "Host: ha.example.com:8443" -H "X-Forwarded-Proto: https")
+          jar=$(mktemp)
+          page=$(curl -fsS "${H[@]}" -c "$jar" http://localhost:8099/accounts/login/)
+          # Links point back through the ingress path.
+          grep -q "href=\"$P/static/" <<<"$page"
+          curl -fsS -o /dev/null "${H[@]}" http://localhost:8099/static/base.css
+          token=$(grep -o 'name="csrfmiddlewaretoken" value="[^"]*"' <<<"$page" | head -1 | sed 's/.*value="//; s/"$//')
+          code=$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' "${H[@]}" -b "$jar" -c "$jar" \
+            -H "Origin: https://ha.example.com:8443" \
+            -H "Referer: https://ha.example.com:8443$P/accounts/login/" \
+            --data-urlencode "csrfmiddlewaretoken=$token" \
+            --data-urlencode "login=ci" --data-urlencode "password=ci-test-password" \
+            http://localhost:8099/accounts/login/)
+          echo "login: $code"
+          [[ "$code" == 302\ *"$P/"* ]]
+          # The session works for the API the web app uses.
+          curl -fsS "${H[@]}" -b "$jar" -H "Accept: application/json" http://localhost:8099/api/documents/ | jq -e '.count == 0'
+
+      - name: Direct port - with and without the ingress path
+        run: |
+          set -euo pipefail
+          P=/api/hassio_ingress/ci-Token_123
+          curl -fsS -o /dev/null http://localhost:8000/accounts/login/
+          curl -fsS -o /dev/null "http://localhost:8000$P/static/base.css"
+          curl -fsS -u ci:ci-test-password http://localhost:8000/api/documents/ | jq -e '.count == 0'
+          # Paperless itself only listens on localhost, behind nginx.
+          docker exec pl bash -c 'echo > /dev/tcp/127.0.0.1/8001'
+          ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' pl)
+          ! docker exec pl bash -c "echo > /dev/tcp/$ip/8001" 2>/dev/null
+
       - name: Consume a document from the drop folder
         run: |
           set -euo pipefail

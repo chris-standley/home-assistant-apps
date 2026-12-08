@@ -9,7 +9,9 @@ declare -r log_prefix="[init-ha-options]"
 python3 - <<'PY'
 import json
 import os
+import re
 import secrets
+import urllib.request
 
 ENV_DIR = "/run/s6/container_environment"
 log = lambda m: print(f"[init-ha-options] {m}", flush=True)
@@ -65,6 +67,116 @@ for entry in opts.get("env_vars") or []:
         log(f"set {name}")
     else:
         log(f"ignored env_vars entry (must be PAPERLESS_NAME=value): {name}")
+
+# --- Home Assistant ingress -------------------------------------------------
+# Ingress serves the app from /api/hassio_ingress/<token>/, a path that stays
+# the same for this install. Paperless runs under that prefix
+# (PAPERLESS_FORCE_SCRIPT_NAME), so every link it writes carries it. nginx is
+# the front door: ingress (8099) arrives with the prefix stripped, so nginx puts
+# it back; direct access (8000) may arrive with or without it.
+def ingress_entry():
+    override = os.environ.get("HA_INGRESS_ENTRY")  # used by the CI test
+    if override is not None:
+        return override
+    token = os.environ.get("SUPERVISOR_TOKEN")
+    if not token:
+        return ""
+    req = urllib.request.Request(
+        "http://supervisor/addons/self/info",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return json.load(r)["data"].get("ingress_entry") or ""
+    except Exception as e:  # noqa: BLE001
+        log(f"could not read the ingress path from the Supervisor: {e}")
+        return ""
+
+prefix = ingress_entry().rstrip("/")
+if prefix and not re.fullmatch(r"/[A-Za-z0-9_\-/]+", prefix):
+    log(f"ignoring unexpected ingress path {prefix!r}")
+    prefix = ""
+if prefix:
+    put("PAPERLESS_FORCE_SCRIPT_NAME", prefix)
+    log(f"serving under {prefix}")
+
+# Trust X-Forwarded-Proto: nginx sets it itself on the direct port, and on the
+# ingress port only the Supervisor can connect.
+put("PAPERLESS_PROXY_SSL_HEADER", '["HTTP_X_FORWARDED_PROTO", "https"]')
+
+allow = os.environ.get("HA_INGRESS_ALLOW", "172.30.32.2")
+allow_lines = "allow all;" if allow == "all" else f"allow {allow};\n      deny all;"
+
+upstream = "http://127.0.0.1:8001"
+if prefix:
+    to_prefixed = f"proxy_pass {upstream}{prefix}$request_uri;"
+    direct_locations = f"""
+    location ^~ {prefix}/ {{
+      proxy_pass {upstream};
+      include /run/paperless-nginx-proxy.conf;
+      proxy_set_header X-Forwarded-Proto $scheme;
+    }}
+    location / {{
+      {to_prefixed}
+      include /run/paperless-nginx-proxy.conf;
+      proxy_set_header X-Forwarded-Proto $scheme;
+    }}"""
+else:
+    to_prefixed = f"proxy_pass {upstream};"
+    direct_locations = f"""
+    location / {{
+      {to_prefixed}
+      include /run/paperless-nginx-proxy.conf;
+      proxy_set_header X-Forwarded-Proto $scheme;
+    }}"""
+
+proxy_common = """proxy_http_version 1.1;
+proxy_set_header Upgrade $http_upgrade;
+proxy_set_header Connection $connection_upgrade;
+proxy_set_header Host $http_host;
+proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+# Never let a client claim to be a Home Assistant user.
+proxy_set_header X-Remote-User-Id "";
+proxy_set_header X-Remote-User-Name "";
+proxy_set_header X-Remote-User-Display-Name "";
+proxy_set_header X-Remote-User-Groups "";
+"""
+
+nginx_conf = f"""worker_processes 1;
+pid /run/paperless-nginx.pid;
+error_log /dev/stderr warn;
+events {{ worker_connections 512; }}
+http {{
+  access_log off;
+  client_max_body_size 0;
+  proxy_buffering off;
+  proxy_request_buffering off;
+  proxy_read_timeout 600s;
+  proxy_send_timeout 600s;
+  map $http_upgrade $connection_upgrade {{ default upgrade; '' close; }}
+
+  # Home Assistant ingress: the Supervisor has stripped the prefix.
+  server {{
+    listen 8099;
+    {allow_lines}
+    location / {{
+      {to_prefixed}
+      include /run/paperless-nginx-proxy.conf;
+      proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+    }}
+  }}
+
+  # Direct access on the LAN, for the API and anything outside Home Assistant.
+  server {{
+    listen 8000;
+{direct_locations}
+  }}
+}}
+"""
+with open("/run/paperless-nginx-proxy.conf", "w") as f:
+    f.write(proxy_common)
+with open("/run/paperless-nginx.conf", "w") as f:
+    f.write(nginx_conf)
 PY
 
 echo "${log_prefix} done"
