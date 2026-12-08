@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0
+
+- New **Webhook ID** option. With a Cloud Weather Proxy version that has
+  webhook paths, the relay sends uploads there and no access token is needed.
+  The access token is now only used when the webhook ID is empty.
+
 ## 0.1.1 — 2026-12-08
 
 - Updated to the latest upstream release: **v2.11.9** (tracks the `2-alpine` tag).

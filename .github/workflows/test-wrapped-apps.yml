@@ -184,6 +184,36 @@ jobs:
           set -euo pipefail
           code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/api/states)
           [ "$code" = "404" ]
+      - name: Webhook mode forwards without a token
+        run: |
+          set -euo pipefail
+          docker rm -f relay
+          WID=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+          mkdir -p "$RUNNER_TEMP/webhook"
+          echo "{\"ha_url\": \"http://homeassistant:18123\", \"webhook_id\": \"$WID\", \"ha_token\": \"\", \"verify_tls\": true, \"log_requests\": true}" > "$RUNNER_TEMP/webhook/options.json"
+          docker run -d --name relay -p 8080:80 --add-host homeassistant:host-gateway \
+            -v "$RUNNER_TEMP/webhook:/data" test-relay
+          for i in $(seq 1 30); do
+            curl -s -o /dev/null http://localhost:8080/ && break
+            sleep 1
+          done
+          curl -fsS -H "Host: rtupdate.wunderground.com" \
+            "http://localhost:8080/weatherstation/updateweatherstation.php?ID=TEST1&tempf=50.1" > /dev/null
+          jq -e --arg p "/api/cloudweatherproxy/$WID/weatherstation/updateweatherstation.php?ID=TEST1&tempf=50.1" '.path == $p' "$RUNNER_TEMP/last.json"
+          jq -e '.authorization == null' "$RUNNER_TEMP/last.json"
+          curl -fsS -H "Host: api.weathercloud.net" \
+            "http://localhost:8080/v01/set/wid/abc/key/def/temp/123" > /dev/null
+          jq -e --arg p "/api/cloudweatherproxy/$WID/v01/set/wid/abc/key/def/temp/123" '.path | startswith($p)' "$RUNNER_TEMP/last.json"
+          jq -e '.authorization == null' "$RUNNER_TEMP/last.json"
+      - name: Refuses a webhook ID that isn't hex
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/badid"
+          echo '{"ha_url": "http://homeassistant:18123", "webhook_id": "abc/../x", "ha_token": "", "verify_tls": true, "log_requests": false}' > "$RUNNER_TEMP/badid/options.json"
+          if docker run --rm -v "$RUNNER_TEMP/badid:/data" test-relay > /tmp/badid.log 2>&1; then
+            echo "::error::the relay started with a bad webhook ID"; exit 1
+          fi
+          grep -q "Webhook ID" /tmp/badid.log
       - name: Logs
         if: always()
         run: |

@@ -23,11 +23,18 @@ HTTPS and checks certificates can't be redirected this way.
    them on to pass uploads on to the real service too.
 2. **Free port 80.** Nothing else on the Home Assistant host may use port 80.
    Stop or remove any app that does (for example Nginx Proxy Manager).
-3. **Create an access token.** In Home Assistant open your profile →
-   **Security** → **Long-lived access tokens** → **Create token**. A dedicated
-   Home Assistant user for the relay is tidier than your own account.
-4. **Configure and start this app.** Paste the token into **Access token**, set
-   **Home Assistant URL** (see below), save, and start the app.
+3. **Get the webhook ID.** If your Cloud Weather Proxy version has webhook
+   paths, open the integration's **Reconfigure** form: the long ID in the paths
+   shown there (`/api/cloudweatherproxy/<webhook ID>/…`) is all the relay
+   needs, and no access token is involved.
+
+   With an older version, create a long-lived access token instead: profile →
+   **Security** → **Long-lived access tokens**. A token can do anything its user
+   can, so make it as a dedicated non-admin user with **Can only log in from
+   the local network** turned on, not as yourself.
+4. **Configure and start this app.** Paste the ID into **Webhook ID** (or the
+   token into **Access token**), set **Home Assistant URL** (see below), save,
+   and start the app.
 5. **Point the station's hostname at Home Assistant.** In your router or DNS
    server, add local DNS records pointing at your Home Assistant host's IP:
    - Weather Underground: `rtupdate.wunderground.com` and
@@ -46,7 +53,8 @@ HTTPS and checks certificates can't be redirected this way.
 | Option | What it does |
 | --- | --- |
 | **Home Assistant URL** | Where uploads go. `http://homeassistant:8123` suits a standard install. If Home Assistant serves HTTPS itself, use the hostname and port on its certificate, e.g. `https://homeassistant.example.com:8443`. |
-| **Access token** | A long-lived access token. The integration rejects uploads without one. |
+| **Webhook ID** | The ID from the integration's webhook paths. When set, uploads go to those paths and need no access token. |
+| **Access token** | Only used when **Webhook ID** is empty: a long-lived access token, which the integration's original paths require. |
 | **Check Home Assistant's certificate** | Leave on unless you must use an address the certificate doesn't cover, such as an IP address. |
 | **Log uploads** | Write each upload to the app log. Weather Underground puts the station password in the address, so only turn this on while troubleshooting. |
 
@@ -59,6 +67,9 @@ HTTPS and checks certificates can't be redirected this way.
 - **The app won't start:** something else is using port 80, or the token or URL
   is empty (the log says which).
 - **401 from Home Assistant:** the token is wrong or was deleted.
+- **404 from Home Assistant with a webhook ID:** the ID doesn't match (it
+  changes if you create new webhook paths), or Home Assistant sees the relay's
+  requests as coming from outside your network.
 - **TLS errors:** the URL's hostname doesn't match Home Assistant's certificate,
   or the certificate has expired.
 
