@@ -5,7 +5,8 @@ so they can be installed and managed as Home Assistant apps — currently
 **Channels DVR** and **Jellyfin**, each with an Intel/AMD and an NVIDIA variant —
 **Homebox** and **Paperless-ngx** for a home inventory with receipts and
 manuals, plus my own **Moonlight** family wall calendar, **Immich Memories** and
-a **Ticket to Ride** scorer.
+a **Ticket to Ride** scorer, and a **Weather Station Relay** that keeps a
+personal weather station's uploads local.
 
 > ## ⚠️ Unofficial — not affiliated with the upstream projects
 >
@@ -34,6 +35,7 @@ run both at once.)
 | **Ticket to Ride Scorer** — photograph the board and tickets, get everyone's final score (USA and Europe) | [`ticket_to_ride`](./ticket_to_ride) | ingress (optional `8099`) |
 | **Homebox** — home inventory: what you own, where, what it cost, warranties and manuals | [`homebox`](./homebox) | `7745` |
 | **Paperless-ngx** — scan, OCR and archive documents (receipts, warranties, letters), with Redis built in | [`paperless_ngx`](./paperless_ngx) | `8000` |
+| **Weather Station Relay** — catches a weather station's Weather Underground / Weathercloud uploads and hands them to the Cloud Weather Proxy integration | [`weather_station_relay`](./weather_station_relay) | `80` |
 
 > **Which GPU variant?** *Quick Sync* is Intel-only; AMD uses its VCN encoder.
 > On Linux both are reached through the same `/dev/dri` render node, so the
@@ -93,11 +95,13 @@ checks every few hours and, once a new version's images are published, copies
 Moonlight's manifest and docs into `moonlight/` and adds a changelog entry, so
 the update shows up in Home Assistant.
 
-For **Homebox** and **Paperless-ngx** the image *is* the application, so the
-changelog entry names the upstream release (from the image's version label) and
-links its release notes. A second workflow,
+For **Homebox**, **Paperless-ngx** and **Weather Station Relay** (Caddy) the
+image *is* the application, so the changelog entry names the upstream release
+(from the image's version label) and links its release notes. A second workflow,
 [`.github/workflows/test-wrapped-apps.yml`](.github/workflows/test-wrapped-apps.yml),
-builds and starts both on every change and checks they serve their web UI.
+builds and starts each of them on every change and checks they work (the web UI
+for Homebox and Paperless; for the relay, that an upload reaches a stand-in Home
+Assistant on the right path with the token).
 
 Beyond the base image:
 
@@ -150,6 +154,7 @@ Each app splits the same way:
 ├── moonlight/               # Moonlight — prebuilt image from chris-standley/Moonlight-Calendar
 ├── homebox/                 # Homebox — official image + options wrapper
 ├── paperless_ngx/           # Paperless-ngx — official image + in-container Redis (s6 service)
+├── weather_station_relay/   # Weather Station Relay — official Caddy image + options wrapper
 ├── immich_memories/         # Immich Memories — Python app (source in app/, tests in tests/)
 └── ticket_to_ride/          # Ticket to Ride Scorer — Python server + web page (source in app/, tests in tests/)
 ```
