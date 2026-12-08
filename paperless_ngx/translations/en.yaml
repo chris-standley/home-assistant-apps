@@ -1,0 +1,44 @@
+configuration:
+  url:
+    name: Public URL
+    description: >-
+      The address you open Paperless at from outside the LAN, e.g. https://paperless.example.com. Needed behind a
+      reverse proxy or tunnel so logins pass Paperless's CSRF check. Leave empty if you only use http://<ha-ip>:8000.
+  ocr_language:
+    name: OCR language(s)
+    description: >-
+      Tesseract language codes, joined with + for several, e.g. eng or eng+deu. English, German, French, Italian
+      and Spanish are built in.
+  admin_user:
+    name: Admin username
+    description: Created on first start if it doesn't exist yet. Leave empty to skip.
+  admin_password:
+    name: Admin password
+    description: >-
+      Used only to create the admin above. Once you've logged in you can clear it (and change the password in
+      Paperless).
+  admin_email:
+    name: Admin email
+    description: Optional email address for the admin above.
+  filename_format:
+    name: Filename format
+    description: >-
+      How Paperless names stored files, e.g. {{ created_year }}/{{ correspondent }}/{{ title }}. Leave empty for
+      Paperless's default (numbered files).
+  consumer_polling:
+    name: Poll the consume folder
+    description: >-
+      Check share/paperless/consume every 60 seconds instead of watching it for changes. Turn on if files dropped
+      there aren't picked up.
+  consumer_recursive:
+    name: Consume subfolders as tags
+    description: >-
+      Also take files from subfolders of the consume folder, tagging each with its folder names (e.g.
+      consume/Warranty/receipt.pdf gets the tag "Warranty").
+  env_vars:
+    name: Extra settings
+    description: >-
+      Any other Paperless setting from its docs, one per line as PAPERLESS_NAME=value, e.g.
+      PAPERLESS_CONSUMER_DELETE_DUPLICATES=true.
+network:
+  8000/tcp: Web interface and API

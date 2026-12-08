@@ -3,14 +3,15 @@
 A Home Assistant apps repository that wraps **official** upstream Docker images
 so they can be installed and managed as Home Assistant apps — currently
 **Channels DVR** and **Jellyfin**, each with an Intel/AMD and an NVIDIA variant —
-plus my own **Moonlight** family wall calendar, **Immich Memories** and a
-**Ticket to Ride** scorer.
+**Homebox** and **Paperless-ngx** for a home inventory with receipts and
+manuals, plus my own **Moonlight** family wall calendar, **Immich Memories** and
+a **Ticket to Ride** scorer.
 
 > ## ⚠️ Unofficial — not affiliated with the upstream projects
 >
 > **This is an unofficial, community project.** It is **not affiliated with,
-> endorsed by, or supported by** Fancy Bits / Channels, the Jellyfin project, or
-> Home Assistant / the Open Home Foundation. Each app wraps an **official,
+> endorsed by, or supported by** Fancy Bits / Channels, the Jellyfin project, the
+> Homebox or Paperless-ngx projects, or Home Assistant / the Open Home Foundation. Each app wraps an **official,
 > unmodified** upstream image; it does not modify or redistribute their software.
 > All trademarks belong to their respective owners. See
 > [DISCLAIMER.md](DISCLAIMER.md) for the full statement.
@@ -31,6 +32,8 @@ run both at once.)
 | **Moonlight** — family wall calendar, chores, lists and meals ([source](https://github.com/chris-standley/Moonlight-Calendar)) | [`moonlight`](./moonlight) | `8091` |
 | **Immich Memories** — Apple Photos style memories (curated, named albums) for an Immich server | [`immich_memories`](./immich_memories) | — |
 | **Ticket to Ride Scorer** — photograph the board and tickets, get everyone's final score (USA and Europe) | [`ticket_to_ride`](./ticket_to_ride) | ingress (optional `8099`) |
+| **Homebox** — home inventory: what you own, where, what it cost, warranties and manuals | [`homebox`](./homebox) | `7745` |
+| **Paperless-ngx** — scan, OCR and archive documents (receipts, warranties, letters), with Redis built in | [`paperless_ngx`](./paperless_ngx) | `8000` |
 
 > **Which GPU variant?** *Quick Sync* is Intel-only; AMD uses its VCN encoder.
 > On Linux both are reached through the same `/dev/dri` render node, so the
@@ -90,6 +93,12 @@ checks every few hours and, once a new version's images are published, copies
 Moonlight's manifest and docs into `moonlight/` and adds a changelog entry, so
 the update shows up in Home Assistant.
 
+For **Homebox** and **Paperless-ngx** the image *is* the application, so the
+changelog entry names the upstream release (from the image's version label) and
+links its release notes. A second workflow,
+[`.github/workflows/test-wrapped-apps.yml`](.github/workflows/test-wrapped-apps.yml),
+builds and starts both on every change and checks they serve their web UI.
+
 Beyond the base image:
 
 - **Channels DVR** also self-updates its server binary at runtime (the image is
@@ -139,6 +148,8 @@ Each app splits the same way:
 ├── jellyfin/                # Jellyfin — Intel / AMD (VA-API)
 ├── jellyfin_nvidia/         # Jellyfin — NVIDIA (NVENC)
 ├── moonlight/               # Moonlight — prebuilt image from chris-standley/Moonlight-Calendar
+├── homebox/                 # Homebox — official image + options wrapper
+├── paperless_ngx/           # Paperless-ngx — official image + in-container Redis (s6 service)
 ├── immich_memories/         # Immich Memories — Python app (source in app/, tests in tests/)
 └── ticket_to_ride/          # Ticket to Ride Scorer — Python server + web page (source in app/, tests in tests/)
 ```

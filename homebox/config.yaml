@@ -1,0 +1,46 @@
+# Home Assistant app configuration for Homebox
+# Docs: https://developers.home-assistant.io/docs/apps/configuration
+name: Homebox
+version: "0.1.0"
+slug: homebox
+description: >-
+  Homebox — home inventory and organisation. Track what you own, where it is,
+  what it cost, warranties, receipts and manuals.
+url: https://github.com/chris-standley/home-assistant-apps/tree/main/homebox
+# The official image is multi-arch (amd64 + arm64).
+arch:
+  - aarch64
+  - amd64
+
+# The upstream image ships its own entrypoint; we wrap it with a tiny script
+# that turns the app options into Homebox's environment variables.
+init: false
+startup: application
+boot: auto
+
+# Homebox serves its web UI from the root path only, so ingress (which serves
+# apps under a changing subpath) isn't used. Reach it on the LAN at :7745, or
+# put it behind your existing reverse proxy / tunnel.
+ports:
+  7745/tcp: 7745
+ports_description:
+  7745/tcp: Web interface and API
+webui: http://[HOST]:[PORT:7745]
+watchdog: http://[HOST]:[PORT:7745]/api/v1/status
+
+# Everything (SQLite database, photos, receipts, manuals) lives in the app's
+# private /data folder, which the upstream image already uses and which is
+# included in Home Assistant backups. No extra maps needed.
+
+options:
+  allow_registration: true
+  auto_increment_asset_id: true
+  max_upload_size_mb: 50
+  trust_proxy: false
+  log_level: info
+schema:
+  allow_registration: bool
+  auto_increment_asset_id: bool
+  max_upload_size_mb: int(1,1024)
+  trust_proxy: bool
+  log_level: list(trace|debug|info|warn|error)

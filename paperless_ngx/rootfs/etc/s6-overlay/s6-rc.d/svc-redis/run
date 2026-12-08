@@ -1,0 +1,13 @@
+#!/command/with-contenv /usr/bin/bash
+# shellcheck shell=bash
+# Paperless needs Redis as its task broker. For a single household it's simplest
+# to run it inside the same container, bound to localhost only. Nothing in it
+# needs to survive a restart (queued tasks are re-created), so persistence is
+# off and it keeps no files.
+exec s6-setuidgid redis redis-server \
+	--bind 127.0.0.1 \
+	--port 6379 \
+	--protected-mode yes \
+	--save "" \
+	--appendonly no \
+	--dir /tmp

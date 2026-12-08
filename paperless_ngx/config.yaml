@@ -1,0 +1,57 @@
+# Home Assistant app configuration for Paperless-ngx
+# Docs: https://developers.home-assistant.io/docs/apps/configuration
+name: Paperless-ngx
+version: "0.1.0"
+slug: paperless_ngx
+description: >-
+  Paperless-ngx — scan, OCR, index and archive your documents: receipts,
+  warranties, manuals and letters, all searchable.
+url: https://github.com/chris-standley/home-assistant-apps/tree/main/paperless_ngx
+# The official image is multi-arch (amd64 + arm64).
+arch:
+  - aarch64
+  - amd64
+
+# The upstream image runs its own s6-overlay init (/init), with Redis added as
+# one more service, so Home Assistant's init must be off.
+init: false
+startup: application
+boot: auto
+
+# Ingress serves apps under a changing subpath, which Paperless's subpath
+# support (a fixed PAPERLESS_FORCE_SCRIPT_NAME) can't follow, so it isn't used.
+# Reach it on the LAN at :8000, or behind your reverse proxy / tunnel (set
+# "url" below when you do).
+ports:
+  8000/tcp: 8000
+ports_description:
+  8000/tcp: Web interface and API
+webui: http://[HOST]:[PORT:8000]
+watchdog: tcp://[HOST]:[PORT:8000]
+
+# /data (private, backed up) holds the database, documents and search index.
+# /share holds the consume folder, so scanners and the Samba app can drop
+# files into share/paperless/consume.
+map:
+  - type: share
+    read_only: false
+
+options:
+  url: ""
+  ocr_language: eng
+  admin_user: ""
+  admin_password: ""
+  consumer_polling: false
+  consumer_recursive: false
+  env_vars: []
+schema:
+  url: str?
+  ocr_language: match(^[a-z_]{3,}(\+[a-z_]{3,})*$)
+  admin_user: str?
+  admin_password: password?
+  admin_email: email?
+  filename_format: str?
+  consumer_polling: bool
+  consumer_recursive: bool
+  env_vars:
+    - match(^PAPERLESS_[A-Z0-9_]+=.*$)
