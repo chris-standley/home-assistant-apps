@@ -155,6 +155,17 @@ http {{
   proxy_send_timeout 600s;
   map $http_upgrade $connection_upgrade {{ default upgrade; '' close; }}
 
+  # Home Assistant serves ingress pages with "Referrer-Policy: no-referrer", so
+  # browsers send "Origin: null" on every POST and Paperless's CSRF check
+  # rejects it. On the ingress port, put back the real origin from the Host and
+  # scheme Home Assistant passes on. Safe there: only the Supervisor can
+  # connect, Home Assistant has already checked its own (SameSite) login, and
+  # Paperless still checks its CSRF token.
+  map $http_origin $ingress_origin {{
+    "null"  "$http_x_forwarded_proto://$http_host";
+    default $http_origin;
+  }}
+
   # Home Assistant ingress: the Supervisor has stripped the prefix.
   server {{
     listen 8099;
@@ -163,6 +174,7 @@ http {{
       {to_prefixed}
       include /run/paperless-nginx-proxy.conf;
       proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+      proxy_set_header Origin $ingress_origin;
     }}
   }}
 
