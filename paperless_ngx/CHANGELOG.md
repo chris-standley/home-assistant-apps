@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1
+
+- Fix "CSRF verification failed" when logging in or saving through ingress.
+  Home Assistant's `Referrer-Policy: no-referrer` makes browsers send
+  `Origin: null`; on the ingress port the real origin is now restored.
+
 ## 0.2.0
 
 - **Home Assistant ingress.** Paperless now opens inside Home Assistant (sidebar

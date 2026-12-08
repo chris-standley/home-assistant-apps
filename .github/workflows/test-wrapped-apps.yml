@@ -121,6 +121,24 @@ jobs:
           # The session works for the API the web app uses.
           curl -fsS "${H[@]}" -b "$jar" -H "Accept: application/json" http://localhost:8099/api/documents/ | jq -e '.count == 0'
 
+          # What a real browser sends inside Home Assistant: HA's
+          # "Referrer-Policy: no-referrer" makes it "Origin: null", no Referer.
+          jar2=$(mktemp)
+          page=$(curl -fsS "${H[@]}" -c "$jar2" http://localhost:8099/accounts/login/)
+          token=$(grep -o 'name="csrfmiddlewaretoken" value="[^"]*"' <<<"$page" | head -1 | sed 's/.*value="//; s/"$//')
+          code=$(curl -sS -o /dev/null -w '%{http_code}' "${H[@]}" -b "$jar2" -c "$jar2" \
+            -H "Origin: null" \
+            --data-urlencode "csrfmiddlewaretoken=$token" \
+            --data-urlencode "login=ci" --data-urlencode "password=ci-test-password" \
+            http://localhost:8099/accounts/login/)
+          echo "login with Origin: null: $code"
+          [ "$code" = "302" ]
+          # ...and the web app's own API writes (Origin: null + X-CSRFToken).
+          csrf=$(awk '$6=="csrftoken"{print $7}' "$jar2" | tail -1)
+          curl -fsS "${H[@]}" -b "$jar2" -H "Origin: null" -H "X-CSRFToken: $csrf" \
+            -H "Content-Type: application/json" -d '{"name":"ci-tag"}' \
+            http://localhost:8099/api/tags/ | jq -e '.name == "ci-tag"'
+
       - name: Direct port - with and without the ingress path
         run: |
           set -euo pipefail

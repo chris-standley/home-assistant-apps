@@ -1,7 +1,7 @@
 # Home Assistant app configuration for Paperless-ngx
 # Docs: https://developers.home-assistant.io/docs/apps/configuration
 name: Paperless-ngx
-version: "0.2.0"
+version: "0.2.1"
 slug: paperless_ngx
 description: >-
   Paperless-ngx — scan, OCR, index and archive your documents: receipts,
