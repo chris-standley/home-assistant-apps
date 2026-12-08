@@ -10,7 +10,7 @@
 #
 # Since Supervisor 2026.04.0 the BUILD_FROM arg is no longer injected, so we
 # declare our own default here.
-ARG BUILD_FROM=ghcr.io/paperless-ngx/paperless-ngx:latest
+ARG BUILD_FROM=ghcr.io/paperless-ngx/paperless-ngx@sha256:8508853b8a0f8394074260957d0be186c8c64f346973b24a7583de4580f306b9
 FROM ${BUILD_FROM}
 
 # Paperless needs Redis. Rather than a second app, run it in this container as

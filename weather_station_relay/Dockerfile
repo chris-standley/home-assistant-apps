@@ -10,7 +10,7 @@
 #
 # Since Supervisor 2026.04.0 the BUILD_FROM arg is no longer injected, so we
 # declare our own default here.
-ARG BUILD_FROM=library/caddy:2-alpine
+ARG BUILD_FROM=library/caddy@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
 FROM ${BUILD_FROM}
 
 # A tiny wrapper writes the Caddyfile from the app options, then execs the

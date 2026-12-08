@@ -10,7 +10,7 @@
 #
 # Since Supervisor 2026.04.0 the BUILD_FROM arg is no longer injected, so we
 # declare our own default here.
-ARG BUILD_FROM=ghcr.io/sysadminsmedia/homebox:latest
+ARG BUILD_FROM=ghcr.io/sysadminsmedia/homebox@sha256:9d0b64776c694f018c0ca06faf52105a33ca376024f46bb58e6ab0e2b728bb61
 FROM ${BUILD_FROM}
 
 # A tiny wrapper maps the app options to Homebox's HBOX_* environment
