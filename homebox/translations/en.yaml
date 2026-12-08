@@ -1,0 +1,22 @@
+configuration:
+  allow_registration:
+    name: Allow sign-ups
+    description: >-
+      Lets anyone who can reach Homebox create an account. Leave on until you've made yours, then turn it off (you
+      can still invite people from Homebox).
+  auto_increment_asset_id:
+    name: Auto-number assets
+    description: Give each new item the next asset ID automatically.
+  max_upload_size_mb:
+    name: Largest upload (MB)
+    description: Biggest single attachment Homebox accepts, e.g. a manual PDF or receipt photo.
+  trust_proxy:
+    name: Behind a reverse proxy
+    description: >-
+      Turn on if you reach Homebox through a reverse proxy or tunnel, so it trusts the forwarded client address and
+      scheme.
+  log_level:
+    name: Log level
+    description: How much Homebox writes to the app's log.
+network:
+  7745/tcp: Web interface and API

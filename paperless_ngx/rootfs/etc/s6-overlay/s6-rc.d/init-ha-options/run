@@ -1,0 +1,70 @@
+#!/command/with-contenv /usr/bin/bash
+# shellcheck shell=bash
+# Turn the Home Assistant app options (/data/options.json) into Paperless's
+# environment, before upstream's own init steps run. Values go into the s6
+# container environment, which every later step reads via with-contenv.
+
+declare -r log_prefix="[init-ha-options]"
+
+python3 - <<'PY'
+import json
+import os
+import secrets
+
+ENV_DIR = "/run/s6/container_environment"
+log = lambda m: print(f"[init-ha-options] {m}", flush=True)
+
+def put(name, value):
+    if value is None or value == "":
+        return
+    with open(os.path.join(ENV_DIR, name), "w") as f:
+        f.write(str(value))
+
+try:
+    with open("/data/options.json") as f:
+        opts = json.load(f)
+except FileNotFoundError:
+    opts = {}
+
+# A stable secret key, generated once and kept in the app's private data.
+key_file = "/data/secret_key"
+if not os.path.exists(key_file):
+    with open(key_file, "w") as f:
+        f.write(secrets.token_urlsafe(64))
+    os.chmod(key_file, 0o600)
+    log("generated a new secret key")
+with open(key_file) as f:
+    put("PAPERLESS_SECRET_KEY", f.read().strip())
+
+# Time zone: Home Assistant passes TZ to every app.
+put("PAPERLESS_TIME_ZONE", os.environ.get("TZ"))
+
+put("PAPERLESS_URL", (opts.get("url") or "").rstrip("/"))
+put("PAPERLESS_OCR_LANGUAGE", opts.get("ocr_language"))
+put("PAPERLESS_FILENAME_FORMAT", opts.get("filename_format"))
+if opts.get("consumer_polling"):
+    put("PAPERLESS_CONSUMER_POLLING", 60)
+if opts.get("consumer_recursive"):
+    put("PAPERLESS_CONSUMER_RECURSIVE", "true")
+    put("PAPERLESS_CONSUMER_SUBDIRS_AS_TAGS", "true")
+
+# First-run admin. Upstream creates it only if it doesn't exist yet, so the
+# password can be cleared from the options after the first start.
+if opts.get("admin_user") and opts.get("admin_password"):
+    put("PAPERLESS_ADMIN_USER", opts["admin_user"])
+    put("PAPERLESS_ADMIN_PASSWORD", opts["admin_password"])
+    put("PAPERLESS_ADMIN_MAIL", opts.get("admin_email"))
+    log(f"will create admin '{opts['admin_user']}' if it doesn't exist")
+
+# Anything else from the docs, e.g. PAPERLESS_OCR_MODE=skip.
+for entry in opts.get("env_vars") or []:
+    name, sep, value = entry.partition("=")
+    name = name.strip()
+    if sep and name.startswith("PAPERLESS_"):
+        put(name, value)
+        log(f"set {name}")
+    else:
+        log(f"ignored env_vars entry (must be PAPERLESS_NAME=value): {name}")
+PY
+
+echo "${log_prefix} done"

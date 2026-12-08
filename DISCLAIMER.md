@@ -30,6 +30,29 @@ project does **not** modify or redistribute the upstream software itself.
 - For official support: <https://jellyfin.org> and
   <https://forum.jellyfin.org>.
 
+## Homebox app
+
+- Not affiliated with, endorsed by, or supported by the **Homebox project**
+  (sysadminsmedia).
+- "Homebox" and related names and logos belong to their respective owners, used
+  only to describe what the app runs. No trademark ownership or endorsement is
+  claimed or implied.
+- Wraps the official `sysadminsmedia/homebox` image, unmodified; a small start
+  script only maps the app options to Homebox's settings.
+- For official support: <https://github.com/sysadminsmedia/homebox>.
+
+## Paperless-ngx app
+
+- Not affiliated with, endorsed by, or supported by the **Paperless-ngx
+  project**.
+- "Paperless-ngx" and related names and logos belong to their respective
+  owners, used only to describe what the app runs. No trademark ownership or
+  endorsement is claimed or implied.
+- Wraps the official `paperless-ngx/paperless-ngx` image. It adds the Debian
+  `redis-server` package and two small start-up services (option mapping and
+  Redis); Paperless itself is unmodified. Paperless-ngx is GPL-3.0 licensed.
+- For official support: <https://docs.paperless-ngx.com>.
+
 ## Immich Memories app
 
 - Not affiliated with, endorsed by, or supported by the **Immich project** or

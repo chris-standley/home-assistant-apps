@@ -35,29 +35,65 @@ jobs:
             ["jellyfin_nvidia"]="ghcr.io/jellyfin/jellyfin:latest"
             ["immich_memories"]="library/python:3.13-slim"
             ["ticket_to_ride"]="library/python:3.13-slim"
+            ["homebox"]="ghcr.io/sysadminsmedia/homebox:latest"
+            ["paperless_ngx"]="ghcr.io/paperless-ngx/paperless-ngx:latest"
+          )
+
+          # Apps whose image *is* the application: name the upstream release in
+          # the changelog, so the update shows which version it brings and the
+          # overnight review can read its release notes.
+          declare -A RELEASE_NOTES=(
+            ["homebox"]="https://github.com/sysadminsmedia/homebox/releases"
+            ["paperless_ngx"]="https://github.com/paperless-ngx/paperless-ngx/releases"
+          )
+
+          # Resolve the manifest (list) digest for an image ref, on Docker Hub
+          # or ghcr.io. Echoes e.g. "sha256:...".
+          registry_auth() {
+            # Sets API and TOKEN for an image's repo (Docker Hub or ghcr.io).
+            local repo_part="$1" repo
+            if [[ "$repo_part" == ghcr.io/* ]]; then
+              repo="${repo_part#ghcr.io/}"
+              TOKEN=$(curl -fsSL "https://ghcr.io/token?scope=repository:${repo}:pull" | jq -r .token)
+              API="https://ghcr.io/v2/${repo}"
+            else
+              repo="$repo_part"
+              TOKEN=$(curl -fsSL "https://auth.docker.io/token?service=registry.docker.io&scope=repository:${repo}:pull" | jq -r .token)
+              API="https://registry-1.docker.io/v2/${repo}"
+            fi
+          }
+
+          ACCEPT=(
+            -H "Accept: application/vnd.oci.image.index.v1+json"
+            -H "Accept: application/vnd.docker.distribution.manifest.list.v2+json"
+            -H "Accept: application/vnd.oci.image.manifest.v1+json"
+            -H "Accept: application/vnd.docker.distribution.manifest.v2+json"
           )
 
           # Resolve the manifest (list) digest for an image ref, on Docker Hub
           # or ghcr.io. Echoes e.g. "sha256:...".
           get_digest() {
-            local image="$1" tag repo_part repo token api
-            tag="${image##*:}"
-            repo_part="${image%:*}"
-            if [[ "$repo_part" == ghcr.io/* ]]; then
-              repo="${repo_part#ghcr.io/}"
-              token=$(curl -fsSL "https://ghcr.io/token?scope=repository:${repo}:pull" | jq -r .token)
-              api="https://ghcr.io"
-            else
-              repo="$repo_part"
-              token=$(curl -fsSL "https://auth.docker.io/token?service=registry.docker.io&scope=repository:${repo}:pull" | jq -r .token)
-              api="https://registry-1.docker.io"
-            fi
-            curl -fsSL -o /dev/null -D - \
-              -H "Authorization: Bearer ${token}" \
-              -H "Accept: application/vnd.oci.image.index.v1+json" \
-              -H "Accept: application/vnd.docker.distribution.manifest.list.v2+json" \
-              "${api}/v2/${repo}/manifests/${tag}" \
+            local image="$1"
+            registry_auth "${image%:*}"
+            curl -fsSL -o /dev/null -D - -H "Authorization: Bearer ${TOKEN}" "${ACCEPT[@]}" \
+              "${API}/manifests/${image##*:}" \
               | tr -d '\r' | awk 'tolower($1)=="docker-content-digest:"{print $2}'
+          }
+
+          # Best effort: the upstream version from the amd64 image's OCI
+          # "version" label. Echoes nothing if it can't be found.
+          get_version() {
+            local image="$1" digest="$2" m cfg
+            registry_auth "${image%:*}"
+            m=$(curl -fsSL -H "Authorization: Bearer ${TOKEN}" "${ACCEPT[@]}" "${API}/manifests/${digest}") || return 0
+            if jq -e '.manifests' >/dev/null <<<"$m"; then
+              m=$(jq -r '[.manifests[] | select(.platform.architecture=="amd64" and .platform.os=="linux")][0].digest' <<<"$m")
+              m=$(curl -fsSL -H "Authorization: Bearer ${TOKEN}" "${ACCEPT[@]}" "${API}/manifests/${m}") || return 0
+            fi
+            cfg=$(jq -r '.config.digest // empty' <<<"$m")
+            [ -n "$cfg" ] || return 0
+            curl -fsSL -H "Authorization: Bearer ${TOKEN}" "${API}/blobs/${cfg}" \
+              | jq -r '.config.Labels["org.opencontainers.image.version"] // empty' || true
           }
 
           changed=0
@@ -87,6 +123,17 @@ jobs:
             sed -i -E "s|^version:.*|version: \"${newv}\"|" "$dir/config.yaml"
             echo "$dir: version ${oldv} -> ${newv}"
 
+            upstream=""
+            if [ -n "${RELEASE_NOTES[$dir]:-}" ]; then
+              upstream="$(get_version "$image" "$new" || true)"
+              # Keep only a real version number, written like the release tags.
+              if [[ "$upstream" =~ ^v?[0-9]+\.[0-9]+ ]]; then
+                upstream="v${upstream#v}"
+              else
+                upstream=""
+              fi
+            fi
+
             # Prepend a changelog entry so Home Assistant shows a note on the update.
             changelog="$dir/CHANGELOG.md"
             [ -f "$changelog" ] || printf '# Changelog\n' > "$changelog"
@@ -95,8 +142,13 @@ jobs:
               echo
               echo "## ${newv} — $(date -u +%Y-%m-%d)"
               echo
-              echo "- Updated the base image to a new upstream build (tracks the \`${tag}\` tag)."
-              echo "  This refreshes the bundled runtime (ffmpeg / OS / GPU libraries)."
+              if [ -n "${RELEASE_NOTES[$dir]:-}" ]; then
+                echo "- Updated to the latest upstream release${upstream:+: **${upstream}**} (tracks the \`${tag}\` tag)."
+                echo "  Release notes: ${RELEASE_NOTES[$dir]}${upstream:+/tag/${upstream}}"
+              else
+                echo "- Updated the base image to a new upstream build (tracks the \`${tag}\` tag)."
+                echo "  This refreshes the bundled runtime (ffmpeg / OS / GPU libraries)."
+              fi
               echo "  Pinned digest: \`${new}\`"
               echo
               tail -n +2 "$changelog"
