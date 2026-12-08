@@ -37,7 +37,6 @@ jobs:
             ["ticket_to_ride"]="library/python:3.13-slim"
             ["homebox"]="ghcr.io/sysadminsmedia/homebox:latest"
             ["paperless_ngx"]="ghcr.io/paperless-ngx/paperless-ngx:latest"
-            ["weather_station_relay"]="library/caddy:2-alpine"
           )
 
           # Apps whose image *is* the application: name the upstream release in
@@ -46,7 +45,6 @@ jobs:
           declare -A RELEASE_NOTES=(
             ["homebox"]="https://github.com/sysadminsmedia/homebox/releases"
             ["paperless_ngx"]="https://github.com/paperless-ngx/paperless-ngx/releases"
-            ["weather_station_relay"]="https://github.com/caddyserver/caddy/releases"
           )
 
           # Resolve the manifest (list) digest for an image ref, on Docker Hub
