@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.2 — 2026-12-11
+
+- Updated to the latest upstream release: **v3.6.0** (tracks the `latest` tag).
+  Release notes: https://github.com/paperless-ngx/paperless-ngx/releases/tag/v3.6.0
+  Pinned digest: `sha256:1b19c2776eac9188d3ce2dde9795ef97260c190ba8ad5abf77a3f8a74e2125d0`
+
+
 ## 0.2.1
 
 - Fix "CSRF verification failed" when logging in or saving through ingress.
