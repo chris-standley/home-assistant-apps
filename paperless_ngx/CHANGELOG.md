@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.5 — 2026-12-22
+
+- Updated to the latest upstream release: **v3.6.3** (tracks the `latest` tag).
+  Release notes: https://github.com/paperless-ngx/paperless-ngx/releases/tag/v3.6.3
+  Pinned digest: `sha256:51992fd0d2b070a52c55b389025ee13d80991f05828f3c07b360e15d6a58b517`
+
+
 ## 0.2.4 — 2026-12-17
 
 - Updated to the latest upstream release: **v3.6.2** (tracks the `latest` tag).
