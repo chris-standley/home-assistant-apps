@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.14 — 2026-12-24
+
+- Updated the base image to a new upstream build (tracks the `3.13-slim` tag).
+  This refreshes the bundled runtime (ffmpeg / OS / GPU libraries).
+  Pinned digest: `sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f`
+
+
 ## 0.1.13 — 2026-12-19
 
 - Updated the base image to a new upstream build (tracks the `3.13-slim` tag).
