@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.41 — 2026-12-25
+
+- Updated to Moonlight 0.9.41. Changes:
+  https://github.com/chris-standley/Moonlight-Calendar/commits/main
+
+
 ## 0.9.40 — 2026-12-25
 
 - Updated to Moonlight 0.9.40. Changes:
