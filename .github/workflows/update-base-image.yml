@@ -35,6 +35,7 @@ jobs:
             ["jellyfin_nvidia"]="ghcr.io/jellyfin/jellyfin:latest"
             ["immich_memories"]="library/python:3.13-slim"
             ["ticket_to_ride"]="library/python:3.13-slim"
+            ["guest_wifi"]="library/python:3.13-slim"
             ["homebox"]="ghcr.io/sysadminsmedia/homebox:latest"
             ["paperless_ngx"]="ghcr.io/paperless-ngx/paperless-ngx:latest"
             ["weather_station_relay"]="library/caddy:2-alpine"

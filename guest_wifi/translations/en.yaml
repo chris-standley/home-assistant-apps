@@ -1,0 +1,29 @@
+configuration:
+  unifi_url:
+    name: UniFi console address
+    description: Your gateway's address, e.g. https://192.168.1.1
+  unifi_api_key:
+    name: UniFi API key
+    description: Create one in UniFi Network under Integrations.
+  unifi_site:
+    name: UniFi site
+    description: Only needed if you have more than one site.
+  verify_tls:
+    name: Check the console's certificate
+    description: Leave off unless your console has a trusted certificate.
+  network_name:
+    name: Page title
+    description: Shown to guests at the top of the sign-in page.
+  notify:
+    name: Phones to notify
+    description: Companion app notify actions, e.g. mobile_app_my_phone
+  durations:
+    name: Durations to offer
+    description: Written like "3 hours", "1 day" or "2 weeks". The first is preselected.
+  away_after_minutes:
+    name: Minutes before a guest counts as gone
+    description: Phones drop off WiFi while asleep, so don't set this too low.
+  log_level:
+    name: Log level
+network:
+  8080/tcp: Guest sign-in page (must be 80)
