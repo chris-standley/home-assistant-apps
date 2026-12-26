@@ -520,3 +520,26 @@ def test_wording(w):
     seen += w.see(A)
     assert "logged and may be monitored for security" in seen
     assert "host" not in seen.lower()
+
+
+def test_we_are_told_once_if_restrictions_stop_working(w):
+    w.unifi.no_filters = True
+    w.svc.check_and_warn()
+    assert w.svc.failed_checks == 0  # no children's devices, so nothing to check
+    w.unifi.no_filters = False
+    w.unifi.join(A)
+    w.ask(A, child="1")
+    w.svc.answer(w.token(), "child")
+    before = len(w.ha.sent)
+    w.unifi.no_filters = True
+    for _ in range(9):
+        w.svc.check_and_warn()
+    assert len(w.ha.sent) == before
+    for _ in range(5):
+        w.svc.check_and_warn()
+    assert len(w.ha.sent) == before + 2  # one per phone
+    assert "may not be working" in w.ha.sent[-1][1]["message"]
+    w.unifi.no_filters = False
+    w.svc.check_and_warn()
+    w.svc.check_and_warn()
+    assert len(w.ha.sent) == before + 4 and "working again" in w.ha.sent[-1][1]["message"]

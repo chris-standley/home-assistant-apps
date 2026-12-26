@@ -74,7 +74,8 @@ traffic can get through, mobile data isn't covered, and a phone that changes its
 private WiFi address appears as a new device, which needs approving again.
 
 Don't rename the filter or policies. The app checks them every ten minutes and
-puts back anything that has changed. The filter uses the same API as UniFi's own
+puts back anything that has changed. If it can't for about five minutes, it
+notifies your phones. The filter uses the same API as UniFi's own
 pages, which Ubiquiti doesn't document, so an update could break it.
 
 ## How it's kept safe

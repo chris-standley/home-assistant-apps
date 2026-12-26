@@ -16,6 +16,8 @@ from .unifi import UniFi, UniFiError, access, is_guest
 
 log = logging.getLogger(__name__)
 
+WARN_AFTER = 10  # failed checks in a row, 30 seconds apart
+
 
 class Service:
     def __init__(
@@ -38,6 +40,7 @@ class Service:
         self.sleep = sleep
         self.restrictions = Restrictions(unifi)
         self._restricting = threading.Lock()
+        self.failed_checks = 0
         self.here: dict[str, dict] = {}  # MAC address -> what we last saw
         self.poll_error: str | None = None
         self._poll_lock = threading.Lock()
@@ -200,6 +203,27 @@ class Service:
             if self.store.children:
                 self.restrictions.apply(sorted(self.store.children))
 
+    def check_and_warn(self) -> None:
+        """Check the restrictions, and tell the household if they can't be kept on.
+
+        A few failures in a row are normal while UniFi restarts, so it waits for
+        about five minutes of them, then says so once.
+        """
+        try:
+            self.check_restrictions()
+        except Exception as err:  # noqa: BLE001 - whatever went wrong, it matters
+            self.failed_checks += 1
+            log.error("Couldn't check the child restrictions: %s", err)
+            if self.failed_checks == WARN_AFTER:
+                self.ha.tell(
+                    f"Child restrictions may not be working: {err}. "
+                    "Children's devices that are already on could be unfiltered."
+                )
+        else:
+            if self.failed_checks >= WARN_AFTER:
+                self.ha.tell("Child restrictions are working again.")
+            self.failed_checks = 0
+
     def disconnect(self, mac: str) -> None:
         client = self.unifi.find(mac)
         if client:
@@ -288,12 +312,8 @@ class Service:
     def run(self, seconds: int = 30) -> None:
         turn = 0
         while True:
-            try:
-                if turn % 20 == 0:
-                    self.check_restrictions()
-            except UniFiError as err:
-                log.error("Couldn't check the child restrictions: %s", err)
-                turn -= 1  # try again next time round
+            if turn % 20 == 0 or self.failed_checks:
+                self.check_and_warn()
             turn += 1
             try:
                 self.poll()
