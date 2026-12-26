@@ -18,19 +18,20 @@ class UniFiError(RuntimeError):
 class UniFi:
     def __init__(self, url: str, api_key: str, site: str = "", verify_tls: bool = False, timeout: float = 10):
         self.base = url.rstrip("/") + "/proxy/network/integration/v1"
-        self.site = site.strip()
+        self.older = url.rstrip("/") + "/proxy/network/v2/api/site"
+        self.site_name = site.strip()
         self.verify = verify_tls
         self.headers = {"X-API-KEY": api_key, "Accept": "application/json"}
         self.timeout = timeout
-        self._site_id: str | None = None
+        self._site: dict | None = None
         self._lock = threading.Lock()
         if not verify_tls:
             urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
-    def _call(self, method: str, path: str, **kwargs) -> dict:
+    def _call(self, method: str, path: str, base: str = "", **kwargs):
         try:
             resp = requests.request(
-                method, self.base + path, headers=self.headers, verify=self.verify, timeout=self.timeout, **kwargs
+                method, (base or self.base) + path, headers=self.headers, verify=self.verify, timeout=self.timeout, **kwargs
             )
         except requests.RequestException as err:
             raise UniFiError(f"Couldn't reach UniFi: {err}") from err
@@ -52,21 +53,24 @@ class UniFi:
             if not data or len(rows) >= page.get("totalCount", 0):
                 return rows
 
-    def site_id(self) -> str:
+    def site(self) -> dict:
         with self._lock:
-            if self._site_id is None:
+            if self._site is None:
                 sites = self._pages("/sites")
-                if self.site:
-                    want = self.site.casefold()
+                if self.site_name:
+                    want = self.site_name.casefold()
                     sites = [
                         s
                         for s in sites
                         if want in (str(s.get(k, "")).casefold() for k in ("id", "name", "internalReference"))
                     ]
                 if not sites:
-                    raise UniFiError(f"No UniFi site called {self.site!r}" if self.site else "UniFi listed no sites")
-                self._site_id = sites[0]["id"]
-            return self._site_id
+                    raise UniFiError(f"No UniFi site called {self.site_name!r}" if self.site_name else "UniFi listed no sites")
+                self._site = sites[0]
+            return self._site
+
+    def site_id(self) -> str:
+        return self.site()["id"]
 
     def clients(self) -> list[dict]:
         """Everything connected now."""
@@ -88,6 +92,47 @@ class UniFi:
 
     def _action(self, client_id: str, body: dict) -> None:
         self._call("POST", f"/sites/{self.site_id()}/clients/{client_id}/actions", json=body)
+
+    # -- firewall (the documented API) ------------------------------------------
+
+    def zones(self) -> list[dict]:
+        return self._pages(f"/sites/{self.site_id()}/firewall/zones")
+
+    def policies(self) -> list[dict]:
+        return self._pages(f"/sites/{self.site_id()}/firewall/policies")
+
+    def create_policy(self, body: dict) -> None:
+        self._call("POST", f"/sites/{self.site_id()}/firewall/policies", json=body)
+
+    def update_policy(self, policy_id: str, body: dict) -> None:
+        self._call("PUT", f"/sites/{self.site_id()}/firewall/policies/{policy_id}", json=body)
+
+    def delete_policy(self, policy_id: str) -> None:
+        self._call("DELETE", f"/sites/{self.site_id()}/firewall/policies/{policy_id}")
+
+    def app_categories(self) -> list[dict]:
+        return self._pages("/dpi/categories")
+
+    # -- content filters (UniFi's own pages use this API, but it isn't documented)
+
+    def _filters(self, method: str, path: str = "", **kwargs):
+        site = self.site().get("internalReference", "default")
+        return self._call(method, f"/{site}/content-filtering{path}", base=self.older, **kwargs)
+
+    def filters(self) -> list[dict]:
+        found = self._filters("GET")
+        if not isinstance(found, list):
+            raise UniFiError("UniFi's content filters weren't in the expected form")
+        return found
+
+    def create_filter(self, body: dict) -> None:
+        self._filters("POST", "/create", json=body)
+
+    def update_filter(self, filter_id: str, body: dict) -> None:
+        self._filters("PUT", f"/{filter_id}", json=body)
+
+    def delete_filter(self, filter_id: str) -> None:
+        self._filters("DELETE", f"/{filter_id}")
 
 
 def access(client: dict) -> dict:

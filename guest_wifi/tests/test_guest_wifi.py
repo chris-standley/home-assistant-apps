@@ -18,7 +18,7 @@ from guest_wifi.rpc import Caller, Unavailable, answer_calls
 from guest_wifi.store import Refused, Store
 from guest_wifi.text import clean_mac, clean_name
 from guest_wifi.unifi import UniFi, UniFiError
-from guest_wifi.web import HostHandler, when
+from guest_wifi.web import HomeHandler, when
 
 IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"
 A, B, C = "aa:bb:cc:00:00:01", "aa:bb:cc:00:00:02", "aa:bb:cc:00:00:03"
@@ -46,7 +46,7 @@ class World:
         self.desk = Caller(self.line)
         threading.Thread(target=self.desk.listen, daemon=True).start()
         self.guest = self.start(GuestServer, GuestHandler, desk=self.desk, network="Our WiFi")
-        self.host = self.start(Server, HostHandler, service=self.svc, allowed={"127.0.0.1"})
+        self.home = self.start(Server, HomeHandler, service=self.svc, allowed={"127.0.0.1"})
 
     def start(self, server, handler, **attrs):
         s = server(("127.0.0.1", 0), type("H", (handler,), attrs))
@@ -100,7 +100,7 @@ def test_whole_visit_with_a_tap_on_the_phone(w):
 def test_returning_guest_only_picks_a_duration_but_still_needs_approval(w):
     cid = w.unifi.join(A)
     w.ask(A)
-    w.svc.answer(w.token(), True)
+    w.svc.answer(w.token(), "full")
     w.unifi.clients[cid]["access"] = {"type": "GUEST", "authorized": False}
     w.clock.now += 86400
     text = w.see(A)
@@ -114,7 +114,7 @@ def test_returning_guest_only_picks_a_duration_but_still_needs_approval(w):
 def test_name_is_not_shown_to_someone_typing_another_devices_address(w):
     w.unifi.join(A)
     w.ask(A)
-    w.svc.answer(w.token(), True)
+    w.svc.answer(w.token(), "full")
     w.clock.now += 86400
     w.unifi.join(A, ip="10.9.9.9")
     assert "Alice" not in w.see(A)
@@ -124,7 +124,7 @@ def test_name_is_not_shown_to_someone_typing_another_devices_address(w):
 def test_deny_blocks_for_a_while(w):
     w.unifi.join(A)
     w.ask(A)
-    w.svc.answer(w.token(), False)
+    w.svc.answer(w.token(), "deny")
     assert "approved" in w.see(A) and not w.unifi.actions
     w.ask(A)
     assert not w.svc.store.pending()
@@ -137,8 +137,8 @@ def test_only_the_first_answer_counts(w):
     w.unifi.join(A)
     w.ask(A)
     token = w.token()
-    assert w.svc.answer(token, False) is True
-    assert w.svc.answer(token, True) is False
+    assert w.svc.answer(token, "deny") is True
+    assert w.svc.answer(token, "full") is False
     assert not w.unifi.actions
 
 
@@ -150,7 +150,7 @@ def test_asking_twice_notifies_once_and_unanswered_requests_lapse(w):
     token = w.token()
     w.clock.now += 1801
     assert "wasn&#x27;t answered" in w.see(A)
-    assert w.svc.answer(token, True) is False and not w.unifi.actions
+    assert w.svc.answer(token, "full") is False and not w.unifi.actions
 
 
 def test_devices_not_on_the_guest_wifi_cannot_ask(w):
@@ -170,11 +170,11 @@ def test_bad_input(w):
     assert not w.ha.sent
 
 
-def test_unifi_failing_at_approval_tells_the_hosts(w):
+def test_unifi_failing_at_approval_tells_the_household(w):
     w.unifi.join(A)
     w.ask(A)
     w.unifi.clients.clear()
-    w.svc.answer(w.token(), True)
+    w.svc.answer(w.token(), "full")
     assert "Couldn't let Alice on" in w.ha.sent[-1][1]["message"]
     w.unifi.join(A)
     assert "ask again" in w.see(A)
@@ -185,7 +185,7 @@ def test_who_is_here(w):
     for mac, name in ((A, "Alice"), (B, "alice"), (C, "Bob")):
         ids[mac] = w.unifi.join(mac)
         w.ask(mac, name)
-        w.svc.answer(w.token(), True)
+        w.svc.answer(w.token(), "full")
     here = w.svc.guests_here()
     assert [(p["name"], p["devices"]) for p in here] == [("Alice", 2), ("Bob", 1)]
 
@@ -209,26 +209,26 @@ def test_who_is_here(w):
     assert w.svc.guests_here() == []
 
 
-def test_hosts_page(w):
+def test_household_page(w):
     w.unifi.join(A)
     w.ask(A)
-    assert "Alice" in requests.get(w.host).text
-    requests.post(w.host + "/", data={"do": "approve", "token": w.token()})
+    assert "Alice" in requests.get(w.home).text
+    requests.post(w.home + "/", data={"do": "full", "token": w.token()})
     assert w.unifi.actions[-1][1]["action"] == "AUTHORIZE_GUEST_ACCESS"
-    requests.post(w.host + "/", data={"do": "disconnect", "macs": A})
+    requests.post(w.home + "/", data={"do": "disconnect", "macs": A})
     assert w.unifi.actions[-1][1]["action"] == "UNAUTHORIZE_GUEST_ACCESS"
     assert "Welcome back" in w.see(A)
     gid = next(iter(w.svc.store.guests))
-    requests.post(w.host + "/", data={"do": "forget", "guest": gid})
+    requests.post(w.home + "/", data={"do": "forget", "guest": gid})
     assert not w.svc.store.guests and not w.svc.store.devices
 
 
-def test_hosts_page_is_closed_to_everyone_else(w):
-    assert HostHandler.allowed == {"172.30.32.2"}
-    url = w.start(Server, HostHandler, service=w.svc)
+def test_household_page_is_closed_to_everyone_else(w):
+    assert HomeHandler.allowed == {"172.30.32.2"}
+    url = w.start(Server, HomeHandler, service=w.svc)
     assert requests.get(url).status_code == 403
-    assert requests.post(url, data={"do": "approve"}).status_code == 403
-    assert requests.post(w.guest + "/", data={"do": "approve", "id": A}).status_code == 400
+    assert requests.post(url, data={"do": "full"}).status_code == 403
+    assert requests.post(w.guest + "/", data={"do": "full", "id": A}).status_code == 400
 
 
 def test_memory_survives_a_restart(w):
@@ -291,27 +291,28 @@ def test_device_types():
 def test_device_type_reaches_home_assistant(w):
     w.unifi.join(A)
     w.ask(A)
-    assert "on an iPhone" in requests.get(w.host).text
-    w.svc.answer(w.token(), True)
+    assert "on an iPhone" in requests.get(w.home).text
+    w.svc.answer(w.token(), "full")
     assert json.loads(w.entities.last)["guests"][0]["device_types"] == ["iPhone"]
 
 
 def test_keyholder_ignores_anything_unexpected_from_the_guest_page(w):
     w.unifi.join(A)
-    good = {"mac": A, "ip": "1.1.1.1", "name": "Al", "choice": "for:180", "device": "iphone"}
+    good = {"mac": A, "ip": "1.1.1.1", "name": "Al", "choice": "for:180", "device": "iphone", "child": False}
     for bad in (
         b"nonsense", b"[]", b"[" * 5000,
-        json.dumps({"id": 1, "call": "answer", "args": {"token": "x", "approved": True}}).encode(),
+        json.dumps({"id": 1, "call": "answer", "args": {"token": "x", "answer": "full"}}).encode(),
         json.dumps({"id": 1, "call": "ask", "args": {**good, "extra": 1}}).encode(),
         json.dumps({"id": 1, "call": "ask", "args": {**good, "choice": 180}}).encode(),
+        json.dumps({"id": 1, "call": "ask", "args": {**good, "child": 1}}).encode(),
         json.dumps({"id": 1, "call": "ask", "args": {**good, "name": "x" * 500}}).encode(),
     ):
         w.line.send(bad)
     # Well formed, but not something the page would ever send:
-    assert w.desk.guest_ask(A, "", "Al", "for:1000000", "iphone")["error"]
-    assert w.desk.guest_ask("../sites", "", "Al", "for:180", "iphone")["error"]
+    assert w.desk.guest_ask(A, "", "Al", "for:1000000", "iphone", False)["error"]
+    assert w.desk.guest_ask("../sites", "", "Al", "for:180", "iphone", False)["error"]
     assert not w.ha.sent
-    assert w.desk.guest_ask(A, "", "[Al](http://x)", "for:180", "made up")["error"] == ""
+    assert w.desk.guest_ask(A, "", "[Al](http://x)", "for:180", "made up", False)["error"] == ""
     assert w.ha.sent[0][1]["message"] == "Alhttpx would like WiFi for 3 hours on an unrecognised device. First visit."
 
 
@@ -399,7 +400,7 @@ def test_asking_for_a_date(w, london):
     w.ask(A, choice="date", date="2027-01-05")
     assert w.ha.sent[0][1]["message"] == "Alice would like WiFi until the end of Tue 5 Jan on an iPhone. First visit."
     w.clock.now += 600
-    w.svc.answer(w.token(), True)
+    w.svc.answer(w.token(), "full")
     assert w.unifi.actions[0][1]["timeLimitMinutes"] == 10 * 1440 + 85  # counted from the approval
     assert "until the end of Tue 5 Jan" in w.see(A)
 
@@ -410,7 +411,7 @@ def test_approving_after_midnight_does_not_give_extra_time(w, london):
     w.unifi.join(A)
     w.ask(A, choice="until:2026-12-26")
     w.clock.now += 1260
-    w.svc.answer(w.token(), True)
+    w.svc.answer(w.token(), "full")
     assert not w.unifi.actions and "already passed" in w.ha.sent[-1][1]["message"]
     # A page left open since yesterday is refused, not reinterpreted.
     assert "choose how long" in w.ask(A, choice="until:2026-12-26")
@@ -427,3 +428,95 @@ def test_page_when_nothing_answers(w, monkeypatch):
 
     monkeypatch.setattr(w.desk, "guest_view", fail)
     assert "responding" in w.see(A)
+
+
+def titles(w, i=0):
+    return [a["title"] for a in w.ha.sent[i][1]["data"]["actions"]]
+
+
+def restricted(w):
+    """The devices UniFi would restrict, checking every rule agrees."""
+    lists = [f["client_macs"] for f in w.unifi.filters.values()]
+    lists += [p["source"]["trafficFilter"]["macAddressFilter"]["macAddresses"] for p in w.unifi.policies.values()]
+    assert len(lists) in (0, 5) and all(x == lists[0] for x in lists)
+    return lists[0] if lists else []
+
+
+def test_child_asks_and_is_restricted_before_getting_on(w):
+    w.unifi.join(A)
+    assert "This is a child&#x27;s device" in w.see(A) or "This is a child's device" in w.see(A)
+    w.ask(A, child="1")
+    assert w.ha.sent[0][1]["message"].endswith("First visit. They said it's a child's device.")
+    assert titles(w) == ["Approve with child restrictions", "Approve without restrictions", "Deny"]
+    w.svc.answer(w.token(), "child")
+    assert restricted(w) == [A] and len(w.unifi.actions) == 1
+    f = next(iter(w.unifi.filters.values()))
+    assert f["categories"] == ["FAMILY"] and "YOUTUBE" in f["safe_search"] and "mask.icloud.com" in f["block_list"]
+    assert json.loads(w.entities.last)["guests"][0]["child_restrictions"] is True
+
+
+def test_we_can_restrict_a_device_they_did_not_mention(w):
+    w.unifi.join(A)
+    w.ask(A)
+    assert titles(w) == ["Approve", "Approve as child's device", "Deny"]
+    w.svc.answer(w.token(), "child")
+    assert restricted(w) == [A]
+
+
+def test_grown_ups_never_touch_the_filters(w):
+    w.unifi.join(A)
+    w.ask(A)
+    w.svc.answer(w.token(), "full")
+    assert w.unifi.writes == []
+
+
+def test_no_restrictions_means_no_access(w):
+    w.unifi.no_filters = True
+    w.unifi.join(A)
+    w.ask(A, child="1")
+    w.svc.answer(w.token(), "child")
+    assert not w.unifi.actions and not w.svc.store.children
+    assert "Couldn't let Alice on" in w.ha.sent[-1][1]["message"]
+
+
+def test_child_restrictions_are_remembered_and_removable(w):
+    cid = w.unifi.join(A)
+    w.unifi.join(B)
+    for mac, name in ((A, "Sam"), (B, "Jo")):
+        w.ask(mac, name, child="1")
+        w.svc.answer(w.token(), "child")
+    assert restricted(w) == [A, B]
+    w.unifi.clients[cid]["access"] = {"type": "GUEST", "authorized": False}
+    w.clock.now += 86400
+    assert 'name="child" value="1" checked' in w.see(A)
+    w.ask(A, name=None)  # unticked this time
+    assert "had child restrictions last time" in w.ha.sent[-1][1]["message"]
+    w.svc.answer(w.token(), "full")
+    assert restricted(w) == [B]
+    requests.post(w.home + "/", data={"do": "restrict", "macs": A})
+    assert restricted(w) == [A, B]
+    for gid in list(w.svc.store.guests):
+        requests.post(w.home + "/", data={"do": "forget", "guest": gid})
+    assert restricted(w) == [] and not w.unifi.policies and not w.svc.store.children
+
+
+def test_changes_made_in_unifi_are_put_back(w):
+    w.unifi.join(A)
+    w.ask(A, child="1")
+    w.svc.answer(w.token(), "child")
+    done = len(w.unifi.writes)
+    w.svc.check_restrictions()
+    assert len(w.unifi.writes) == done  # nothing to do
+    w.unifi.filters.clear()
+    next(iter(w.unifi.policies.values()))["enabled"] = False
+    w.svc.check_restrictions()
+    assert restricted(w) == [A] and all(p["enabled"] for p in w.unifi.policies.values())
+
+
+def test_wording(w):
+    w.unifi.join(A)
+    seen = w.see(A) + w.ask(A)
+    w.svc.answer(w.token(), "deny")
+    seen += w.see(A)
+    assert "logged and may be monitored for security" in seen
+    assert "host" not in seen.lower()

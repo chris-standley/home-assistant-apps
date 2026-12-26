@@ -34,6 +34,7 @@ MAX_CONNECTIONS = 40
 MAX_PER_GUEST = 6
 REQUESTS_PER_MINUTE = 60  # the waiting page uses about 15
 DEADLINE = 60
+NOTICE = "Activity on this network is logged and may be monitored for security."
 
 
 class GuestServer(Server):
@@ -121,18 +122,18 @@ class GuestHandler(Base):
             choice = f"until:{form.get('date', '')[:10]}"
         device = from_browser(self.headers.get("User-Agent", ""))
         try:
-            error = self.desk.guest_ask(mac, self.client_address[0], name, choice, device)["error"]
+            error = self.desk.guest_ask(mac, self.client_address[0], name, choice, device, "child" in form)["error"]
         except Unavailable:
             error = "The WiFi isn't responding. Please try again shortly."
         if error:
-            return self._show(mac, error, name or "", new_name=name is not None)
+            return self._show(mac, error, name or "", new_name=name is not None, child="child" in form)
         self._send(303, location=f"/guest/?id={quote(mac)}")
 
-    def _show(self, mac: str, error: str = "", typed: str = "", new_name: bool = False) -> None:
+    def _show(self, mac: str, error: str = "", typed: str = "", new_name: bool = False, child: bool = False) -> None:
         try:
             seen = self.desk.guest_view(mac, self.client_address[0])
         except Unavailable:
-            seen = {"status": "ask", "guest": None, "choices": [], "dates": []}
+            seen = {"status": "ask", "guest": None, "child": False, "choices": [], "dates": []}
             error = error or "The WiFi isn't responding. Please try again shortly."
         status = seen["status"]
         if status == "waiting":
@@ -140,8 +141,8 @@ class GuestHandler(Base):
                 200,
                 page(
                     "Waiting for approval",
-                    f"{mark('wait')}<h1>Waiting for approval</h1><p>We've sent your request to your host's phone. "
-                    "Keep this page open and you'll be connected as soon as they say yes.</p>"
+                    f"{mark('wait')}<h1>Waiting for approval</h1><p>We've got your request. "
+                    "Keep this page open and you'll be connected as soon as we approve it.</p>"
                     f'<p class="soft">This page updates by itself. <a href="/guest/?id={quote(mac)}">Check now</a></p>',
                     refresh=f"4;url=/guest/?id={quote(mac)}",
                 ),
@@ -159,7 +160,7 @@ class GuestHandler(Base):
                 200,
                 page(
                     "Not approved",
-                    f"{mark('no')}<h1>Your request wasn't approved</h1><p>Please speak to your host.</p>",
+                    f"{mark('no')}<h1>Your request wasn't approved</h1><p>Please come and speak to us.</p>",
                 ),
             )
         if status == "lapsed" and not error:
@@ -173,17 +174,18 @@ class GuestHandler(Base):
             )
             who = note = ""
         else:
-            head = f"<h1>{e(self.network)}</h1><p>Tell us who you are and your host will let you on.</p>"
+            head = f"<h1>{e(self.network)}</h1><p>Tell us who you are and we'll let you on.</p>"
             who = (
                 '<label class="f" for="name">Your name</label>'
                 f'<input type="text" id="name" name="name" required maxlength="{NAME_LENGTH}" autocomplete="name" '
                 f'autocapitalize="words" value="{e(typed)}">'
             )
-            note = '<p class="soft" style="margin-top:16px">We keep your name so we recognise this device next time.</p>'
+            note = '<p class="soft">We keep your name so we recognise this device next time.</p>'
         if not seen["choices"] and not seen["dates"]:
             again = f'<p><a href="/guest/?id={quote(mac)}">Try again</a></p>'
             return self._send(200, page(self.network, f"{mark('no')}<h1>{e(self.network)}</h1>{problem}{again}"))
         choices = [*seen["choices"], *([{"value": "date", "label": "Choose date", "note": ""}] if seen["dates"] else [])]
+        ticked = " checked" if child or seen["child"] else ""
         options = "".join(
             f'<label class="opt"><input type="radio" name="choice" value="{e(c["value"])}" required{" checked" if i == 0 else ""}>'
             f'<span>{e(c["label"])}{"<small>" + e(c["note"]) + "</small>" if c["note"] else ""}</span></label>'
@@ -201,7 +203,9 @@ class GuestHandler(Base):
                 f'{mark("wifi")}{head}{problem}<form class="ask card" method="post" action="/guest/ask">'
                 f'<input type="hidden" name="id" value="{e(mac)}">{who}'
                 f'<fieldset><legend>How long would you like?</legend><div class="opts">{options}</div>{dates}</fieldset>'
-                f"<button>Ask for access</button></form>{note}",
+                f'<label class="tick"><input type="checkbox" name="child" value="1"{ticked}>'
+                "<span>This is a child's device<small>Blocks adult sites and VPNs</small></span></label>"
+                f"<button>Ask for access</button></form><p class=\"soft notice\">{NOTICE}</p>{note}",
             ),
         )
 

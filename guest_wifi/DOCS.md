@@ -3,7 +3,7 @@
 ## Before you start
 
 - UniFi Network 9.1 or later, with a guest WiFi network.
-- Port 80 free on the Home Assistant host.
+- Port 80 free on the Home Assistant machine.
 - The Mosquitto broker app and the MQTT integration, for the entities.
 
 ## 1. Set up the app
@@ -52,6 +52,30 @@ content: >-
 
   {% else %}No guests are connected.{% endfor %}
 ```
+
+## Children's devices
+
+Guests can tick "This is a child's device", and you can approve any request with
+child restrictions whether they ticked it or not. You can also add or remove
+them later on the app's page. Restrictions go on before access does; if UniFi
+won't apply them, the device isn't let on.
+
+The app creates a content filter and up to four firewall policies in UniFi, all
+named "Guest WiFi app: children's devices". They apply only to those devices:
+
+- adult and harmful sites are blocked, with Safe Search on for Google, Bing and
+  YouTube (UniFi's Family filter);
+- other DNS services are blocked, including the well-known encrypted ones and
+  Apple's Private Relay, so lookups have to go through that filter;
+- the usual VPN ports, and UniFi's VPN and proxy category, are blocked.
+
+This is a good barrier, not a perfect one. A VPN dressed up as ordinary web
+traffic can get through, mobile data isn't covered, and a phone that changes its
+private WiFi address appears as a new device, which needs approving again.
+
+Don't rename the filter or policies. The app checks them every ten minutes and
+puts back anything that has changed. The filter uses the same API as UniFi's own
+pages, which Ubiquiti doesn't document, so an update could break it.
 
 ## How it's kept safe
 

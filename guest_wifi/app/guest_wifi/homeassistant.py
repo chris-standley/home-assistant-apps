@@ -48,6 +48,9 @@ class HomeAssistant:
     def ask(self, request: dict, message: str) -> int:
         """Send the approval notification. Returns how many phones took it."""
         token = request["token"]
+        approvals = [("FULL", "Approve"), ("CHILD", "Approve as child's device")]
+        if request["child"]:
+            approvals = [("CHILD", "Approve with child restrictions"), ("FULL", "Approve without restrictions")]
         return self._send_all(
             {
                 "title": "Guest WiFi request",
@@ -60,7 +63,8 @@ class HomeAssistant:
                     "priority": "high",
                     "actions": [
                         # A guest holding a locked phone can't approve themselves.
-                        {"action": f"{PREFIX}APPROVE_{token}", "title": "Approve", "authenticationRequired": True},
+                        *({"action": f"{PREFIX}{word}_{token}", "title": title, "authenticationRequired": True}
+                          for word, title in approvals),
                         {"action": f"{PREFIX}DENY_{token}", "title": "Deny", "destructive": True},
                     ],
                 },
@@ -76,16 +80,16 @@ class HomeAssistant:
 
     # -- taps -----------------------------------------------------------------
 
-    def listen(self, on_answer: Callable[[str, bool], None]) -> None:
-        """Run for ever, calling on_answer(token, approved) for each tap."""
+    def listen(self, on_answer: Callable[[str, str], None]) -> None:
+        """Run for ever, calling on_answer(token, answer) for each tap."""
         delay = 5
         while True:
             try:
                 for action in self._actions():
                     delay = 5
-                    for word, approved in (("APPROVE_", True), ("DENY_", False)):
-                        if action.startswith(PREFIX + word):
-                            on_answer(action[len(PREFIX + word) :], approved)
+                    for word in ("FULL", "CHILD", "DENY"):
+                        if action.startswith(f"{PREFIX}{word}_"):
+                            on_answer(action[len(f"{PREFIX}{word}_") :], word.lower())
             except Exception as err:  # noqa: BLE001 - keep listening whatever happens
                 log.warning("Lost Home Assistant's event stream (%s); retrying in %d s", err, delay)
             time.sleep(delay)

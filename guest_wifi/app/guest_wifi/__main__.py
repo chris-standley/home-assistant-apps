@@ -19,7 +19,7 @@ from .sandbox import USER
 from .service import Service
 from .store import Store
 from .unifi import UniFi
-from .web import HostHandler
+from .web import HomeHandler
 
 log = logging.getLogger("guest_wifi")
 
@@ -75,8 +75,8 @@ def main() -> None:
         int(opts.get("away_after_minutes", 10)),
         int(opts.get("furthest_days", 30)),
     )
-    host = Server(("0.0.0.0", 8099), type("Handler", (HostHandler,), {"service": service}))
-    for target, args in ((host.serve_forever, ()), (service.run, ()), (ha.listen, (service.answer,))):
+    home = Server(("0.0.0.0", 8099), type("Handler", (HomeHandler,), {"service": service}))
+    for target, args in ((home.serve_forever, ()), (service.run, ()), (ha.listen, (service.answer,))):
         threading.Thread(target=target, args=args, daemon=True).start()
     portal, line = start_portal(service, opts.get("network_name") or "Guest WiFi")
     try:

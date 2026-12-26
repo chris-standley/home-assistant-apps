@@ -21,7 +21,7 @@ WORKERS = 8
 WAITING = 32
 CALLS = {
     "view": {"mac": str, "ip": str},
-    "ask": {"mac": str, "ip": str, "name": (str, type(None)), "choice": str, "device": str},
+    "ask": {"mac": str, "ip": str, "name": (str, type(None)), "choice": str, "device": str, "child": bool},
 }
 
 
@@ -61,7 +61,7 @@ def answer_calls(sock: socket.socket, service) -> None:
             if type(number) is not int or args.keys() != wanted.keys():
                 raise ValueError("wrong arguments")
             for key, kind in wanted.items():
-                if not isinstance(args[key], kind) or isinstance(args[key], bool):
+                if not isinstance(args[key], kind) or (isinstance(args[key], bool) and kind is not bool):
                     raise ValueError(f"wrong type for {key}")
                 if isinstance(args[key], str) and len(args[key]) > 200:
                     raise ValueError(f"{key} is too long")
@@ -111,5 +111,5 @@ class Caller:
     def guest_view(self, mac: str, ip: str) -> dict:
         return self._call("view", mac=mac, ip=ip)
 
-    def guest_ask(self, mac: str, ip: str, name: str | None, choice: str, device: str) -> dict:
-        return self._call("ask", mac=mac, ip=ip, name=name, choice=choice, device=device)
+    def guest_ask(self, mac: str, ip: str, name: str | None, choice: str, device: str, child: bool) -> dict:
+        return self._call("ask", mac=mac, ip=ip, name=name, choice=choice, device=device, child=child)

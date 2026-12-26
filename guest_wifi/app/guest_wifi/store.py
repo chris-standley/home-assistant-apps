@@ -30,6 +30,7 @@ class Store:
         self.guests: dict[str, dict] = {}
         self.devices: dict[str, str] = {}  # MAC address -> guest id
         self.kinds: dict[str, str] = {}  # MAC address -> kind of device
+        self.children: set[str] = set()  # MAC addresses with child restrictions
         self.requests: dict[str, dict] = {}  # token -> request
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
@@ -39,6 +40,7 @@ class Store:
         self.devices = data.get("devices", {})
         self.requests = data.get("requests", {})
         self.kinds = data.get("kinds", {})
+        self.children = set(data.get("children", []))
 
     def save(self) -> None:
         with self.lock:
@@ -46,7 +48,13 @@ class Store:
             tmp = self.path.with_suffix(".tmp")
             tmp.write_text(
                 json.dumps(
-                    {"guests": self.guests, "devices": self.devices, "requests": self.requests, "kinds": self.kinds},
+                    {
+                        "guests": self.guests,
+                        "devices": self.devices,
+                        "requests": self.requests,
+                        "kinds": self.kinds,
+                        "children": sorted(self.children),
+                    },
                     ensure_ascii=False,
                     indent=1,
                 ),
@@ -84,6 +92,11 @@ class Store:
                 self.guests.pop(old, None)  # the device was renamed
             self.save()
 
+    def set_child(self, mac: str, child: bool) -> None:
+        with self.lock:
+            (self.children.add if child else self.children.discard)(mac)
+            self.save()
+
     def forget(self, gid: str) -> list[str]:
         """Remove a guest. Returns the devices they had."""
         with self.lock:
@@ -91,6 +104,7 @@ class Store:
             for mac in macs:
                 del self.devices[mac]
                 self.kinds.pop(mac, None)
+                self.children.discard(mac)
             self.guests.pop(gid, None)
             self.requests = {t: r for t, r in self.requests.items() if r["mac"] not in macs}
             self.save()
@@ -120,14 +134,14 @@ class Store:
             rows = [dict(r) for r in self.requests.values() if r["status"] == "pending"]
             return sorted(rows, key=lambda r: r["changed"])
 
-    def ask(self, mac: str, name: str, choice: str, kind: str = "unknown") -> tuple[dict, bool]:
+    def ask(self, mac: str, name: str, choice: str, kind: str = "unknown", child: bool = False) -> tuple[dict, bool]:
         """Record a request. Returns it, and whether it is new."""
         with self.lock:
             current = self.request_for(mac)
             if current and current["status"] in ("pending", "approving"):
                 return current, False
             if current and current["status"] == "denied":
-                raise Refused("Your request wasn't approved. Please speak to your host.")
+                raise Refused("Your request wasn't approved. Please come and speak to us.")
             if len(self.pending()) >= MAX_PENDING:
                 raise Refused("Too many people are asking at once. Please try again in a few minutes.")
             self.requests = {t: r for t, r in self.requests.items() if r["mac"] != mac}
@@ -138,6 +152,7 @@ class Store:
                 "name": name,
                 "choice": choice,
                 "kind": kind,
+                "child": child,
                 "status": "pending",
                 "changed": self.clock(),
             }

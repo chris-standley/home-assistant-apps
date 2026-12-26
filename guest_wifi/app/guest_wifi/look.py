@@ -1,6 +1,6 @@
 """How the pages look.
 
-Guests see Moonlight's look (its colours, Nunito, soft white cards). The hosts'
+Guests see Moonlight's look (its colours, Nunito, soft white cards). The home
 page sits inside Home Assistant, so it uses Home Assistant's own colours.
 """
 
@@ -44,6 +44,10 @@ fieldset{border:0;padding:0;margin:0;min-width:0}
 .dates{margin-top:16px}
 @supports selector(:has(a)){.dates{display:none}form:has(input[value=date]:checked) .dates{display:block}}
 select{width:100%;font:inherit;font-weight:700;min-height:52px;padding:0 14px;border:1.5px solid var(--line);border-radius:.8rem;background:var(--card);color:var(--ink)}
+.tick{display:flex;gap:12px;align-items:flex-start;margin:20px 0 0;font-weight:700;cursor:pointer}
+.tick input{width:24px;height:24px;margin:0;flex:none;accent-color:var(--go)}
+.tick small{display:block;font-size:14px;font-weight:600;color:var(--soft)}
+.notice{margin-top:18px}
 button{font:inherit;font-weight:var(--w);border:0;border-radius:var(--btn);min-height:44px;padding:0 20px;background:var(--go);color:var(--on);cursor:pointer}
 .ask button{width:100%;min-height:54px;margin-top:20px;background:linear-gradient(135deg,var(--go),var(--go2))}
 button.quiet{background:none;color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--line)}
