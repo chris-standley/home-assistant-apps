@@ -11,6 +11,7 @@ import sys
 import threading
 from pathlib import Path
 
+from .durations import DEFAULT
 from .homeassistant import Entities, HomeAssistant
 from .http import Server
 from .rpc import answer_calls
@@ -37,7 +38,7 @@ def start_portal(service: Service, network: str, port: int = 8080) -> tuple[subp
         extra_groups=[],
     )
     theirs.close()
-    ours.sendall(json.dumps({"network": network, "durations": service.durations, "port": port}).encode())
+    ours.sendall(json.dumps({"network": network, "port": port}).encode())
     return portal, ours
 
 
@@ -70,8 +71,9 @@ def main() -> None:
         ),
         ha,
         Entities.from_supervisor(ha),
-        opts.get("durations") or ["3 hours", "1 day", "3 days", "1 week"],
+        opts.get("durations") or DEFAULT,
         int(opts.get("away_after_minutes", 10)),
+        int(opts.get("furthest_days", 30)),
     )
     host = Server(("0.0.0.0", 8099), type("Handler", (HostHandler,), {"service": service}))
     for target, args in ((host.serve_forever, ()), (service.run, ()), (ha.listen, (service.answer,))):

@@ -36,9 +36,14 @@ fieldset{border:0;padding:0;margin:0;min-width:0}
 .opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
 .opt{position:relative;display:block}
 .opt input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
-.opt span{display:grid;place-items:center;min-height:52px;padding:4px 12px;border:1.5px solid var(--line);border-radius:.8rem;font-weight:700;text-align:center}
+.opt span{display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.25;min-height:58px;height:100%;padding:4px 6px;font-size:16px;border:1.5px solid var(--line);border-radius:.8rem;font-weight:700;text-align:center}
 .opt input:checked+span{border-color:var(--go);background:var(--chosen);box-shadow:inset 0 0 0 1px var(--go)}
-.opt input:focus-visible+span,input[type=text]:focus-visible,button:focus-visible,a:focus-visible{outline:3px solid var(--go);outline-offset:2px}
+.opt input:focus-visible+span,input[type=text]:focus-visible,select:focus-visible,button:focus-visible,a:focus-visible{outline:3px solid var(--go);outline-offset:2px}
+.opt:last-child:nth-child(odd){grid-column:1/-1}
+.opt small{font-size:14px;font-weight:600;color:var(--soft)}
+.dates{margin-top:16px}
+@supports selector(:has(a)){.dates{display:none}form:has(input[value=date]:checked) .dates{display:block}}
+select{width:100%;font:inherit;font-weight:700;min-height:52px;padding:0 14px;border:1.5px solid var(--line);border-radius:.8rem;background:var(--card);color:var(--ink)}
 button{font:inherit;font-weight:var(--w);border:0;border-radius:var(--btn);min-height:44px;padding:0 20px;background:var(--go);color:var(--on);cursor:pointer}
 .ask button{width:100%;min-height:54px;margin-top:20px;background:linear-gradient(135deg,var(--go),var(--go2))}
 button.quiet{background:none;color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--line)}

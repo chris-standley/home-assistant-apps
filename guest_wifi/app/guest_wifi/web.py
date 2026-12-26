@@ -75,7 +75,7 @@ class HostHandler(Base):
         out.append("<h2>Waiting for approval</h2>")
         for r in pending:
             out.append(
-                f'<div class="row"><strong>{e(r["name"])}</strong> would like {e(svc.label(r["minutes"]))} on {e(with_article(r["kind"]))}<br>'
+                f'<div class="row"><strong>{e(r["name"])}</strong> would like WiFi {e(svc.describe(r))} on {e(with_article(r["kind"]))}<br>'
                 + button("Approve", do="approve", token=r["token"])
                 + button("Deny", True, do="deny", token=r["token"])
                 + "</div>"

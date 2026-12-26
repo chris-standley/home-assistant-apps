@@ -21,7 +21,7 @@ WORKERS = 8
 WAITING = 32
 CALLS = {
     "view": {"mac": str, "ip": str},
-    "ask": {"mac": str, "ip": str, "name": (str, type(None)), "minutes": int, "device": str},
+    "ask": {"mac": str, "ip": str, "name": (str, type(None)), "choice": str, "device": str},
 }
 
 
@@ -111,5 +111,5 @@ class Caller:
     def guest_view(self, mac: str, ip: str) -> dict:
         return self._call("view", mac=mac, ip=ip)
 
-    def guest_ask(self, mac: str, ip: str, name: str | None, minutes: int, device: str) -> dict:
-        return self._call("ask", mac=mac, ip=ip, name=name, minutes=minutes, device=device)
+    def guest_ask(self, mac: str, ip: str, name: str | None, choice: str, device: str) -> dict:
+        return self._call("ask", mac=mac, ip=ip, name=name, choice=choice, device=device)

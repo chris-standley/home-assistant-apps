@@ -2,17 +2,19 @@ import json
 import socket
 import threading
 import time
+from datetime import datetime
 
 import pytest
 import requests
 from fakes import FakeHA, FakeUniFi
 
 from guest_wifi.homeassistant import Entities, HomeAssistant
-from guest_wifi.service import Service, parse_duration
+from guest_wifi.durations import DEFAULT, Durations, parse_option
+from guest_wifi.service import Service
 from guest_wifi.devices import KINDS, from_browser, refine, with_article
 from guest_wifi.http import Server
 from guest_wifi.portal import MAX_PER_GUEST, REQUESTS_PER_MINUTE, GuestHandler, GuestServer
-from guest_wifi.rpc import Caller, answer_calls
+from guest_wifi.rpc import Caller, Unavailable, answer_calls
 from guest_wifi.store import Refused, Store
 from guest_wifi.text import clean_mac, clean_name
 from guest_wifi.unifi import UniFi, UniFiError
@@ -43,7 +45,7 @@ class World:
         threading.Thread(target=answer_calls, args=(ours, self.svc), daemon=True).start()
         self.desk = Caller(self.line)
         threading.Thread(target=self.desk.listen, daemon=True).start()
-        self.guest = self.start(GuestServer, GuestHandler, desk=self.desk, network="Our WiFi", durations=self.svc.durations)
+        self.guest = self.start(GuestServer, GuestHandler, desk=self.desk, network="Our WiFi")
         self.host = self.start(Server, HostHandler, service=self.svc, allowed={"127.0.0.1"})
 
     def start(self, server, handler, **attrs):
@@ -54,8 +56,8 @@ class World:
     def see(self, mac, extra=""):
         return requests.get(f"{self.guest}/guest/s/default/?id={mac}&ap=x&ssid=G&url=http://captive.apple.com{extra}").text
 
-    def ask(self, mac, name="Alice", minutes="180"):
-        data = {"id": mac, "minutes": minutes, **({"name": name} if name is not None else {})}
+    def ask(self, mac, name="Alice", choice="for:180", **extra):
+        data = {"id": mac, "choice": choice, **extra, **({"name": name} if name is not None else {})}
         return requests.post(f"{self.guest}/guest/ask", data=data, headers={"User-Agent": IPHONE}).text
 
     def token(self):
@@ -103,7 +105,7 @@ def test_returning_guest_only_picks_a_duration_but_still_needs_approval(w):
     w.clock.now += 86400
     text = w.see(A)
     assert "Welcome back, Alice" in text and "Your name" not in text
-    w.ask(A, name=None, minutes="1440")
+    w.ask(A, name=None, choice="for:1440")
     assert w.ha.sent[-1][1]["message"] == "Alice would like WiFi for 1 day on an iPhone. Has been before."
     assert len(w.unifi.actions) == 1
     assert "Your name" in w.see(A, "&rename=1") or "Waiting" in w.see(A)
@@ -160,8 +162,8 @@ def test_devices_not_on_the_guest_wifi_cannot_ask(w):
 
 def test_bad_input(w):
     w.unifi.join(A)
-    assert "choose how long" in w.ask(A, minutes="99999")
-    assert "choose how long" in w.ask(A, minutes="²")
+    assert "choose how long" in w.ask(A, choice="for:99999")
+    assert "choose how long" in w.ask(A, choice="for:²")
     assert "enter your name" in w.ask(A, name="<>")
     assert requests.post(f"{w.guest}/guest/ask", data={"id": "x"}).status_code == 400
     assert requests.post(f"{w.guest}/guest/ask", data=b"a" * 9000).status_code == 400
@@ -239,9 +241,9 @@ def test_memory_survives_a_restart(w):
 def test_too_many_requests(tmp_path):
     s = Store(tmp_path / "g.json")
     for i in range(10):
-        s.ask(f"aa:bb:cc:00:01:{i:02x}", "X", 60)
+        s.ask(f"aa:bb:cc:00:01:{i:02x}", "X", "for:60")
     with pytest.raises(Refused):
-        s.ask(A, "X", 60)
+        s.ask(A, "X", "for:60")
 
 
 def test_wrong_key(w):
@@ -259,11 +261,11 @@ def test_names(typed, kept):
 
 
 def test_small_things():
-    assert parse_duration("3 hours") == ("3 hours", 180)
-    assert parse_duration("1 week")[1] == 10080
+    assert parse_option("3 hours") == ("3 hours", 180)
+    assert parse_option("1 week")[1] == 10080
     for bad in ("soon", "0 days", "3"):
         with pytest.raises(ValueError):
-            parse_duration(bad)
+            parse_option(bad)
     assert clean_mac("AA-BB-CC-00-00-01") == A
     assert clean_mac("zz") is None
     kinds = {t.split("/")[1] for t in Entities().discovery()}
@@ -296,20 +298,20 @@ def test_device_type_reaches_home_assistant(w):
 
 def test_keyholder_ignores_anything_unexpected_from_the_guest_page(w):
     w.unifi.join(A)
-    good = {"mac": A, "ip": "1.1.1.1", "name": "Al", "minutes": 180, "device": "iphone"}
+    good = {"mac": A, "ip": "1.1.1.1", "name": "Al", "choice": "for:180", "device": "iphone"}
     for bad in (
         b"nonsense", b"[]", b"[" * 5000,
         json.dumps({"id": 1, "call": "answer", "args": {"token": "x", "approved": True}}).encode(),
         json.dumps({"id": 1, "call": "ask", "args": {**good, "extra": 1}}).encode(),
-        json.dumps({"id": 1, "call": "ask", "args": {**good, "minutes": True}}).encode(),
+        json.dumps({"id": 1, "call": "ask", "args": {**good, "choice": 180}}).encode(),
         json.dumps({"id": 1, "call": "ask", "args": {**good, "name": "x" * 500}}).encode(),
     ):
         w.line.send(bad)
     # Well formed, but not something the page would ever send:
-    assert w.desk.guest_ask(A, "", "Al", 1_000_000, "iphone")["error"]
-    assert w.desk.guest_ask("../sites", "", "Al", 180, "iphone")["error"]
+    assert w.desk.guest_ask(A, "", "Al", "for:1000000", "iphone")["error"]
+    assert w.desk.guest_ask("../sites", "", "Al", "for:180", "iphone")["error"]
     assert not w.ha.sent
-    assert w.desk.guest_ask(A, "", "[Al](http://x)", 180, "made up")["error"] == ""
+    assert w.desk.guest_ask(A, "", "[Al](http://x)", "for:180", "made up")["error"] == ""
     assert w.ha.sent[0][1]["message"] == "Alhttpx would like WiFi for 3 hours on an unrecognised device. First visit."
 
 
@@ -345,3 +347,83 @@ def test_end_times_are_local(monkeypatch):
     assert when("odd") == "odd"
     monkeypatch.undo()
     time.tzset()
+
+
+@pytest.fixture
+def london(monkeypatch):
+    monkeypatch.setenv("TZ", "Europe/London")
+    time.tzset()
+    yield lambda text: datetime.fromisoformat(text).timestamp()
+    monkeypatch.undo()
+    time.tzset()
+
+
+@pytest.mark.parametrize(
+    "now,labels",
+    [
+        # Saturday: Monday comes before Friday
+        ("2026-12-26T22:25", ["End of today/Sat 26 Dec", "End of tomorrow/Sun 27 Dec", "Until Monday/Mon 28 Dec", "Until Friday/Fri 1 Jan"]),
+        ("2026-12-29T09:00", ["End of today/Tue 29 Dec", "End of tomorrow/Wed 30 Dec", "Until Friday/Fri 1 Jan", "Until Monday/Mon 4 Jan"]),
+        # Thursday and Friday: Friday is already there under a clearer name
+        ("2026-12-31T09:00", ["End of today/Thu 31 Dec", "End of tomorrow/Fri 1 Jan", "Until Monday/Mon 4 Jan"]),
+        ("2027-01-01T09:00", ["End of today/Fri 1 Jan", "End of tomorrow/Sat 2 Jan", "Until Monday/Mon 4 Jan"]),
+        # Nearly midnight: today isn't worth offering
+        ("2026-12-26T23:50", ["End of tomorrow/Sun 27 Dec", "Until Monday/Mon 28 Dec", "Until Friday/Fri 1 Jan"]),
+    ],
+)
+def test_days_on_offer(london, now, labels):
+    offer = Durations(DEFAULT, 30).offer(london(now))
+    assert [f"{c['label']}/{c['note']}" for c in offer["choices"]] == labels
+    assert len(offer["dates"]) == (30 if now.endswith("23:50") else 31)
+
+
+def test_days_run_to_local_midnight(london):
+    d = Durations(DEFAULT, 30)
+    assert d.minutes("until:2026-12-26", london("2026-12-26T22:25")) == 95
+    assert d.minutes("until:2027-03-28", london("2027-03-28T00:00")) == 23 * 60  # clocks go forward
+    assert d.minutes("until:2026-12-26", london("2026-12-27T00:00")) == 0
+    now = london("2026-12-26T22:25")
+    assert d.describe("until:2026-12-26", now) == "until the end of today"
+    assert d.describe("until:2026-12-27", now) == "until the end of tomorrow"
+    assert d.describe("until:2027-01-01", now) == "until the end of Fri 1 Jan"
+    for bad in ("until:2026-12-25", "until:2027-03-01", "until:nonsense", "until:", "for:180", "date", "", "until:2026-12-26x"):
+        assert not d.accepts(bad, now)
+
+
+def test_asking_for_a_date(w, london):
+    w.svc.durations = Durations(DEFAULT, 30)
+    w.clock.now = london("2026-12-26T22:25")
+    w.unifi.join(A)
+    text = w.see(A)
+    assert "Choose date" in text and '<option value="2027-01-05">Tue 5 Jan</option>' in text
+    w.ask(A, choice="date", date="2027-01-05")
+    assert w.ha.sent[0][1]["message"] == "Alice would like WiFi until the end of Tue 5 Jan on an iPhone. First visit."
+    w.clock.now += 600
+    w.svc.answer(w.token(), True)
+    assert w.unifi.actions[0][1]["timeLimitMinutes"] == 10 * 1440 + 85  # counted from the approval
+    assert "until the end of Tue 5 Jan" in w.see(A)
+
+
+def test_approving_after_midnight_does_not_give_extra_time(w, london):
+    w.svc.durations = Durations(DEFAULT, 30)
+    w.clock.now = london("2026-12-26T23:40")
+    w.unifi.join(A)
+    w.ask(A, choice="until:2026-12-26")
+    w.clock.now += 1260
+    w.svc.answer(w.token(), True)
+    assert not w.unifi.actions and "already passed" in w.ha.sent[-1][1]["message"]
+    # A page left open since yesterday is refused, not reinterpreted.
+    assert "choose how long" in w.ask(A, choice="until:2026-12-26")
+
+
+def test_largest_offer_fits_in_one_message():
+    offer = Durations([*DEFAULT, "tuesday", "wednesday", "thursday", "saturday", "sunday", "3 hours"], 60).offer(time.time())
+    assert len(json.dumps(offer)) < 7000
+
+
+def test_page_when_nothing_answers(w, monkeypatch):
+    def fail(*args):
+        raise Unavailable
+
+    monkeypatch.setattr(w.desk, "guest_view", fail)
+    assert "responding" in w.see(A)

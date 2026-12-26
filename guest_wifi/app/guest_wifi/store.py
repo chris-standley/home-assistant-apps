@@ -120,7 +120,7 @@ class Store:
             rows = [dict(r) for r in self.requests.values() if r["status"] == "pending"]
             return sorted(rows, key=lambda r: r["changed"])
 
-    def ask(self, mac: str, name: str, minutes: int, kind: str = "unknown") -> tuple[dict, bool]:
+    def ask(self, mac: str, name: str, choice: str, kind: str = "unknown") -> tuple[dict, bool]:
         """Record a request. Returns it, and whether it is new."""
         with self.lock:
             current = self.request_for(mac)
@@ -136,7 +136,7 @@ class Store:
                 "token": token,
                 "mac": mac,
                 "name": name,
-                "minutes": minutes,
+                "choice": choice,
                 "kind": kind,
                 "status": "pending",
                 "changed": self.clock(),

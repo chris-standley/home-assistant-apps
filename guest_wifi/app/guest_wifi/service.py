@@ -3,28 +3,17 @@
 from __future__ import annotations
 
 import logging
-import re
 import threading
 import time
 
 from .devices import KINDS, refine, with_article
+from .durations import Durations
 from .homeassistant import Entities, HomeAssistant
 from .store import Refused, Store
 from .text import clean_mac, clean_name
 from .unifi import UniFi, UniFiError, access, is_guest
 
 log = logging.getLogger(__name__)
-
-UNITS = {"minute": 1, "hour": 60, "day": 1440, "week": 10080}
-
-
-def parse_duration(text: str) -> tuple[str, int]:
-    """'3 hours' -> ('3 hours', 180)"""
-    m = re.fullmatch(r"\s*(\d+)\s*(minute|hour|day|week)s?\s*", text, re.IGNORECASE)
-    minutes = int(m[1]) * UNITS[m[2].lower()] if m else 0
-    if not 1 <= minutes <= 1_000_000:
-        raise ValueError(f"Can't read the duration {text!r}; write it like '3 hours' or '1 week'")
-    return " ".join(text.split()), minutes
 
 
 class Service:
@@ -36,21 +25,23 @@ class Service:
         entities: Entities,
         durations: list[str],
         away_after_minutes: int = 10,
+        furthest_days: int = 30,
         sleep=time.sleep,
     ):
         self.store = store
         self.unifi = unifi
         self.ha = ha
         self.entities = entities
-        self.durations = [parse_duration(d) for d in durations]
+        self.durations = Durations(durations, furthest_days)
         self.away_after = away_after_minutes * 60
         self.sleep = sleep
         self.here: dict[str, dict] = {}  # MAC address -> what we last saw
         self.poll_error: str | None = None
         self._poll_lock = threading.Lock()
 
-    def label(self, minutes: int) -> str:
-        return next((text for text, m in self.durations if m == minutes), f"{minutes} minutes")
+    def describe(self, request: dict) -> str:
+        """'for 3 hours' or 'until the end of tomorrow'"""
+        return self.durations.describe(request["choice"], self.store.clock())
 
     # -- the guest's side -------------------------------------------------------
 
@@ -96,27 +87,27 @@ class Service:
         try:
             if status == "approved":
                 if self._still_on(mac):
-                    return {"status": "connected", "duration": self.label(request["minutes"])}
+                    return {"status": "connected", "duration": self.describe(request)}
                 status = "ask"
             guest = self.recognise(mac, ip)
         except UniFiError as err:
             log.error("%s", err)
             guest = None
-        return {"status": status, "guest": guest["name"] if guest else None}
+        return {"status": status, "guest": guest["name"] if guest else None, **self.durations.offer(self.store.clock())}
 
     def _still_on(self, mac: str) -> bool:
         """An approval can be ended early, and then the guest may ask again."""
         client = self.unifi.find(mac)
         return client is None or access(self.unifi.client(client["id"])).get("authorized", True)
 
-    def guest_ask(self, mac: str, ip: str, name: str | None, minutes: int, device: str) -> dict:
+    def guest_ask(self, mac: str, ip: str, name: str | None, choice: str, device: str) -> dict:
         """Take a request. Trusts nothing: a name of None means "you know me"."""
         try:
             mac = clean_mac(mac) or ""
             if name is None:
                 guest = self.recognise(mac, ip)
                 name = guest["name"] if guest else ""
-            self.ask(mac, clean_name(name), minutes, device if device in KINDS else "unknown")
+            self.ask(mac, clean_name(name), choice, device if device in KINDS else "unknown")
         except Refused as err:
             return {"error": str(err)}
         except UniFiError as err:
@@ -124,8 +115,8 @@ class Service:
             return {"error": "The WiFi isn't responding. Please try again shortly."}
         return {"error": ""}
 
-    def ask(self, mac: str, name: str, minutes: int, kind: str = "unknown") -> dict:
-        if minutes not in [m for _, m in self.durations]:
+    def ask(self, mac: str, name: str, choice: str, kind: str = "unknown") -> dict:
+        if not self.durations.accepts(choice, self.store.clock()):
             raise Refused("Please choose how long you'd like access for.")
         if not name:
             raise Refused("Please enter your name.")
@@ -134,7 +125,7 @@ class Service:
             raise Refused("We can't see your device on the guest WiFi yet. Please wait a moment and try again.")
         kind = refine(kind, str(client.get("name") or client.get("hostname") or ""))
         known = self.store.guest_for(mac)
-        request, new = self.store.ask(mac, name, minutes, kind)
+        request, new = self.store.ask(mac, name, choice, kind)
         if new:
             if known and known["name"].casefold() == name.casefold():
                 note = "Has been before."
@@ -145,9 +136,9 @@ class Service:
             else:
                 note = "First visit."
             sent = self.ha.ask(
-                request, f"{name} would like WiFi for {self.label(minutes)} on {with_article(kind)}. {note}"
+                request, f"{name} would like WiFi {self.describe(request)} on {with_article(kind)}. {note}"
             )
-            log.info("%s (%s) asked for %s; %d phone(s) notified", name, mac, self.label(minutes), sent)
+            log.info("%s (%s) asked for access %s; %d phone(s) notified", name, mac, self.describe(request), sent)
             self.publish()
         return request
 
@@ -165,10 +156,13 @@ class Service:
             self.publish()
             return True
         try:
+            minutes = self.durations.minutes(request["choice"], self.store.clock())
+            if minutes < 1:
+                raise UniFiError("the time they asked for has already passed")
             client = self.find_device(request["mac"], tries=3)
             if not client:
                 raise UniFiError("their device has left the WiFi")
-            self.unifi.authorize(client["id"], request["minutes"])
+            self.unifi.authorize(client["id"], minutes)
         except UniFiError as err:
             log.error("Couldn't let %s on: %s", request["name"], err)
             self.store.move(token, "approving", "lapsed")
@@ -177,7 +171,7 @@ class Service:
             return True
         self.store.move(token, "approving", "approved")
         self.store.remember(request["mac"], request["name"], request["kind"])
-        log.info("%s is on for %s", request["name"], self.label(request["minutes"]))
+        log.info("%s is on %s", request["name"], self.describe(request))
         self.poll()
         return True
 
