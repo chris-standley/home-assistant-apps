@@ -35,6 +35,7 @@ run both at once.)
 | **Ticket to Ride Scorer** — photograph the board and tickets, get everyone's final score (USA and Europe) | [`ticket_to_ride`](./ticket_to_ride) | ingress (optional `8099`) |
 | **Homebox** — home inventory: what you own, where, what it cost, warranties and manuals | [`homebox`](./homebox) | `7745` |
 | **Paperless-ngx** — scan, OCR and archive documents (receipts, warranties, letters), with Redis built in | [`paperless_ngx`](./paperless_ngx) | ingress (optional `8000`) |
+| **Guest WiFi** — UniFi guest sign-in page that asks for a name and duration, with approval from your phones | [`guest_wifi`](./guest_wifi) | `80` |
 | **Weather Station Relay** — catches a weather station's Weather Underground / Weathercloud uploads and hands them to the Cloud Weather Proxy integration | [`weather_station_relay`](./weather_station_relay) | `80` |
 
 > **Which GPU variant?** *Quick Sync* is Intel-only; AMD uses its VCN encoder.
@@ -156,6 +157,7 @@ Each app splits the same way:
 ├── paperless_ngx/           # Paperless-ngx — official image + in-container Redis (s6 service)
 ├── weather_station_relay/   # Weather Station Relay — official Caddy image + options wrapper
 ├── immich_memories/         # Immich Memories — Python app (source in app/, tests in tests/)
+├── guest_wifi/              # Guest WiFi — UniFi guest portal with approvals (source in app/, tests in tests/)
 └── ticket_to_ride/          # Ticket to Ride Scorer — Python server + web page (source in app/, tests in tests/)
 ```
 

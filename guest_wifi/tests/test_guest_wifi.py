@@ -1,0 +1,347 @@
+import json
+import socket
+import threading
+import time
+
+import pytest
+import requests
+from fakes import FakeHA, FakeUniFi
+
+from guest_wifi.homeassistant import Entities, HomeAssistant
+from guest_wifi.service import Service, parse_duration
+from guest_wifi.devices import KINDS, from_browser, refine, with_article
+from guest_wifi.http import Server
+from guest_wifi.portal import MAX_PER_GUEST, REQUESTS_PER_MINUTE, GuestHandler, GuestServer
+from guest_wifi.rpc import Caller, answer_calls
+from guest_wifi.store import Refused, Store
+from guest_wifi.text import clean_mac, clean_name
+from guest_wifi.unifi import UniFi, UniFiError
+from guest_wifi.web import HostHandler, when
+
+IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"
+A, B, C = "aa:bb:cc:00:00:01", "aa:bb:cc:00:00:02", "aa:bb:cc:00:00:03"
+
+
+class Clock:
+    now = 1_800_000_000.0
+
+    def __call__(self):
+        return self.now
+
+
+class World:
+    def __init__(self, tmp_path):
+        self.unifi, self.ha, self.clock = FakeUniFi(), FakeHA(), Clock()
+        self.path = tmp_path / "guests.json"
+        self.api = HomeAssistant(["notify.mobile_app_a", "mobile_app_b"], token="tok", base=self.ha.url)
+        self.entities = Entities()
+        self.svc = Service(
+            Store(self.path, self.clock), UniFi(self.unifi.url, "key"), self.api, self.entities,
+            ["3 hours", "1 day"], 10, sleep=lambda s: None,
+        )
+        ours, self.line = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        threading.Thread(target=answer_calls, args=(ours, self.svc), daemon=True).start()
+        self.desk = Caller(self.line)
+        threading.Thread(target=self.desk.listen, daemon=True).start()
+        self.guest = self.start(GuestServer, GuestHandler, desk=self.desk, network="Our WiFi", durations=self.svc.durations)
+        self.host = self.start(Server, HostHandler, service=self.svc, allowed={"127.0.0.1"})
+
+    def start(self, server, handler, **attrs):
+        s = server(("127.0.0.1", 0), type("H", (handler,), attrs))
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        return f"http://127.0.0.1:{s.server_port}"
+
+    def see(self, mac, extra=""):
+        return requests.get(f"{self.guest}/guest/s/default/?id={mac}&ap=x&ssid=G&url=http://captive.apple.com{extra}").text
+
+    def ask(self, mac, name="Alice", minutes="180"):
+        data = {"id": mac, "minutes": minutes, **({"name": name} if name is not None else {})}
+        return requests.post(f"{self.guest}/guest/ask", data=data, headers={"User-Agent": IPHONE}).text
+
+    def token(self):
+        return self.svc.store.pending()[0]["token"]
+
+
+@pytest.fixture
+def w(tmp_path):
+    return World(tmp_path)
+
+
+def wait(check):
+    for _ in range(200):
+        if check():
+            return
+        time.sleep(0.02)
+    raise AssertionError("timed out")
+
+
+def test_whole_visit_with_a_tap_on_the_phone(w):
+    cid = w.unifi.join(A)
+    threading.Thread(target=w.api.listen, args=(w.svc.answer,), daemon=True).start()
+    assert w.ha.subscribed.wait(5)
+
+    assert "Your name" in w.see(A)
+    assert "Waiting for approval" in w.ask(A)
+    assert not w.unifi.actions  # nothing happens before approval
+    assert [s for s, _ in w.ha.sent] == ["mobile_app_a", "mobile_app_b"]
+    note = w.ha.sent[0][1]
+    assert note["message"] == "Alice would like WiFi for 3 hours on an iPhone. First visit."
+
+    w.ha.taps.append(note["data"]["actions"][0]["action"])
+    wait(lambda: "You're connected" in w.see(A))
+    assert w.unifi.actions == [(cid, {"action": "AUTHORIZE_GUEST_ACCESS", "timeLimitMinutes": 180})]
+    wait(lambda: w.entities.last and '"names": ["Alice"]' in w.entities.last)
+    cleared = [s for s, p in w.ha.sent if p["message"] == "clear_notification"]
+    assert cleared == ["mobile_app_a", "mobile_app_b"]
+
+
+def test_returning_guest_only_picks_a_duration_but_still_needs_approval(w):
+    cid = w.unifi.join(A)
+    w.ask(A)
+    w.svc.answer(w.token(), True)
+    w.unifi.clients[cid]["access"] = {"type": "GUEST", "authorized": False}
+    w.clock.now += 86400
+    text = w.see(A)
+    assert "Welcome back, Alice" in text and "Your name" not in text
+    w.ask(A, name=None, minutes="1440")
+    assert w.ha.sent[-1][1]["message"] == "Alice would like WiFi for 1 day on an iPhone. Has been before."
+    assert len(w.unifi.actions) == 1
+    assert "Your name" in w.see(A, "&rename=1") or "Waiting" in w.see(A)
+
+
+def test_name_is_not_shown_to_someone_typing_another_devices_address(w):
+    w.unifi.join(A)
+    w.ask(A)
+    w.svc.answer(w.token(), True)
+    w.clock.now += 86400
+    w.unifi.join(A, ip="10.9.9.9")
+    assert "Alice" not in w.see(A)
+    assert "enter your name" in w.ask(A, name=None)
+
+
+def test_deny_blocks_for_a_while(w):
+    w.unifi.join(A)
+    w.ask(A)
+    w.svc.answer(w.token(), False)
+    assert "approved" in w.see(A) and not w.unifi.actions
+    w.ask(A)
+    assert not w.svc.store.pending()
+    assert not w.svc.store.guests  # refused names aren't kept
+    w.clock.now += 601
+    assert "Your name" in w.see(A)
+
+
+def test_only_the_first_answer_counts(w):
+    w.unifi.join(A)
+    w.ask(A)
+    token = w.token()
+    assert w.svc.answer(token, False) is True
+    assert w.svc.answer(token, True) is False
+    assert not w.unifi.actions
+
+
+def test_asking_twice_notifies_once_and_unanswered_requests_lapse(w):
+    w.unifi.join(A)
+    w.ask(A)
+    w.ask(A)
+    assert len(w.ha.sent) == 2  # one per phone
+    token = w.token()
+    w.clock.now += 1801
+    assert "wasn&#x27;t answered" in w.see(A)
+    assert w.svc.answer(token, True) is False and not w.unifi.actions
+
+
+def test_devices_not_on_the_guest_wifi_cannot_ask(w):
+    w.unifi.join(B, kind="DEFAULT")
+    for mac in (A, B):
+        assert "see your device" in w.ask(mac)
+    assert not w.ha.sent
+
+
+def test_bad_input(w):
+    w.unifi.join(A)
+    assert "choose how long" in w.ask(A, minutes="99999")
+    assert "choose how long" in w.ask(A, minutes="²")
+    assert "enter your name" in w.ask(A, name="<>")
+    assert requests.post(f"{w.guest}/guest/ask", data={"id": "x"}).status_code == 400
+    assert requests.post(f"{w.guest}/guest/ask", data=b"a" * 9000).status_code == 400
+    assert not w.ha.sent
+
+
+def test_unifi_failing_at_approval_tells_the_hosts(w):
+    w.unifi.join(A)
+    w.ask(A)
+    w.unifi.clients.clear()
+    w.svc.answer(w.token(), True)
+    assert "Couldn't let Alice on" in w.ha.sent[-1][1]["message"]
+    w.unifi.join(A)
+    assert "ask again" in w.see(A)
+
+
+def test_who_is_here(w):
+    ids = {}
+    for mac, name in ((A, "Alice"), (B, "alice"), (C, "Bob")):
+        ids[mac] = w.unifi.join(mac)
+        w.ask(mac, name)
+        w.svc.answer(w.token(), True)
+    here = w.svc.guests_here()
+    assert [(p["name"], p["devices"]) for p in here] == [("Alice", 2), ("Bob", 1)]
+
+    del w.unifi.clients[ids[C]]  # Bob's phone sleeps
+    w.clock.now += 300
+    w.svc.poll()
+    assert len(w.svc.guests_here()) == 2
+    w.clock.now += 400  # and he has gone
+    w.svc.poll()
+    assert [p["name"] for p in w.svc.guests_here()] == ["Alice"]
+
+    w.unifi.down = True  # an outage isn't everyone leaving
+    w.clock.now += 5000
+    w.svc.poll()
+    assert [p["name"] for p in w.svc.guests_here()] == ["Alice"] and w.svc.poll_error
+    w.unifi.down = False
+
+    for mac in (A, B):  # their time runs out while still in range
+        w.unifi.clients[ids[mac]]["access"] = {"type": "GUEST", "authorized": False}
+    w.svc.poll()
+    assert w.svc.guests_here() == []
+
+
+def test_hosts_page(w):
+    w.unifi.join(A)
+    w.ask(A)
+    assert "Alice" in requests.get(w.host).text
+    requests.post(w.host + "/", data={"do": "approve", "token": w.token()})
+    assert w.unifi.actions[-1][1]["action"] == "AUTHORIZE_GUEST_ACCESS"
+    requests.post(w.host + "/", data={"do": "disconnect", "macs": A})
+    assert w.unifi.actions[-1][1]["action"] == "UNAUTHORIZE_GUEST_ACCESS"
+    assert "Welcome back" in w.see(A)
+    gid = next(iter(w.svc.store.guests))
+    requests.post(w.host + "/", data={"do": "forget", "guest": gid})
+    assert not w.svc.store.guests and not w.svc.store.devices
+
+
+def test_hosts_page_is_closed_to_everyone_else(w):
+    assert HostHandler.allowed == {"172.30.32.2"}
+    url = w.start(Server, HostHandler, service=w.svc)
+    assert requests.get(url).status_code == 403
+    assert requests.post(url, data={"do": "approve"}).status_code == 403
+    assert requests.post(w.guest + "/", data={"do": "approve", "id": A}).status_code == 400
+
+
+def test_memory_survives_a_restart(w):
+    w.unifi.join(A)
+    w.ask(A)
+    again = Store(w.path, w.clock)
+    assert again.pending()[0]["name"] == "Alice"
+
+
+def test_too_many_requests(tmp_path):
+    s = Store(tmp_path / "g.json")
+    for i in range(10):
+        s.ask(f"aa:bb:cc:00:01:{i:02x}", "X", 60)
+    with pytest.raises(Refused):
+        s.ask(A, "X", 60)
+
+
+def test_wrong_key(w):
+    with pytest.raises(UniFiError, match="API key"):
+        UniFi(w.unifi.url, "nope").clients()
+
+
+@pytest.mark.parametrize(
+    "typed,kept",
+    [("  Zoë  O'Neil-Smith ", "Zoë O'Neil-Smith"), ("J. Smith", "J. Smith"), ("李雷", "李雷"),
+     ("[x](http://evil.com)", "xhttpevilcom"), ("<b>Al</b>", "bAlb"), ("**", ""), ("123", ""), ("a" * 90, "a" * 40)],
+)
+def test_names(typed, kept):
+    assert clean_name(typed) == kept
+
+
+def test_small_things():
+    assert parse_duration("3 hours") == ("3 hours", 180)
+    assert parse_duration("1 week")[1] == 10080
+    for bad in ("soon", "0 days", "3"):
+        with pytest.raises(ValueError):
+            parse_duration(bad)
+    assert clean_mac("AA-BB-CC-00-00-01") == A
+    assert clean_mac("zz") is None
+    kinds = {t.split("/")[1] for t in Entities().discovery()}
+    assert kinds == {"sensor", "binary_sensor"}
+
+
+def test_device_types():
+    mac = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15"
+    assert from_browser(IPHONE) == "iphone"
+    assert from_browser("Mozilla/5.0 (Linux; Android 14; SM-S911B) Chrome/130") == "samsung"
+    assert from_browser("Mozilla/5.0 (Linux; Android 10; K) Chrome/130") == "android"
+    assert from_browser("Mozilla/5.0 (Windows NT 10.0; Win64; x64)") == "windows"
+    assert from_browser("<script>") == "unknown"
+    assert refine(from_browser(mac), "Victorias-MacBook-Pro") == "mac_laptop"
+    assert refine(from_browser(mac), "Sam's iPad") == "ipad"
+    assert refine(from_browser(mac), "") == "mac_or_ipad"
+    assert refine("android", "Pixel-9") == "pixel"
+    assert refine("iphone", "MacBook") == "iphone"
+    assert with_article("ipad") == "an iPad" and with_article("mac_laptop") == "a Mac laptop"
+    assert with_article("unknown") == "an unrecognised device"
+
+
+def test_device_type_reaches_home_assistant(w):
+    w.unifi.join(A)
+    w.ask(A)
+    assert "on an iPhone" in requests.get(w.host).text
+    w.svc.answer(w.token(), True)
+    assert json.loads(w.entities.last)["guests"][0]["device_types"] == ["iPhone"]
+
+
+def test_keyholder_ignores_anything_unexpected_from_the_guest_page(w):
+    w.unifi.join(A)
+    good = {"mac": A, "ip": "1.1.1.1", "name": "Al", "minutes": 180, "device": "iphone"}
+    for bad in (
+        b"nonsense", b"[]", b"[" * 5000,
+        json.dumps({"id": 1, "call": "answer", "args": {"token": "x", "approved": True}}).encode(),
+        json.dumps({"id": 1, "call": "ask", "args": {**good, "extra": 1}}).encode(),
+        json.dumps({"id": 1, "call": "ask", "args": {**good, "minutes": True}}).encode(),
+        json.dumps({"id": 1, "call": "ask", "args": {**good, "name": "x" * 500}}).encode(),
+    ):
+        w.line.send(bad)
+    # Well formed, but not something the page would ever send:
+    assert w.desk.guest_ask(A, "", "Al", 1_000_000, "iphone")["error"]
+    assert w.desk.guest_ask("../sites", "", "Al", 180, "iphone")["error"]
+    assert not w.ha.sent
+    assert w.desk.guest_ask(A, "", "[Al](http://x)", 180, "made up")["error"] == ""
+    assert w.ha.sent[0][1]["message"] == "Alhttpx would like WiFi for 3 hours on an unrecognised device. First visit."
+
+
+def test_one_guest_cannot_hog_the_page(w):
+    port = int(w.guest.rsplit(":", 1)[1])
+    idle = [socket.create_connection(("127.0.0.1", port)) for _ in range(MAX_PER_GUEST)]
+    time.sleep(0.2)
+    with pytest.raises(requests.ConnectionError):
+        requests.get(w.guest + "/health", timeout=5)
+    for s in idle:
+        s.close()
+    wait(lambda: _ok(w.guest))
+    for _ in range(REQUESTS_PER_MINUTE + 5):
+        _ok(w.guest)
+    assert not _ok(w.guest)
+
+
+def _ok(url):
+    try:
+        return requests.get(url + "/health", timeout=5).ok
+    except requests.ConnectionError:
+        return False
+
+
+def test_every_kind_has_a_label():
+    assert all(with_article(k) for k in KINDS)
+
+
+def test_end_times_are_local(monkeypatch):
+    monkeypatch.setenv("TZ", "Europe/London")
+    time.tzset()
+    assert when("2027-07-01T17:00:00Z") == "Thu 01 Jul at 18:00"
+    assert when("odd") == "odd"
+    monkeypatch.undo()
+    time.tzset()
