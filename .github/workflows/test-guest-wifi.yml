@@ -41,6 +41,7 @@ jobs:
         run: docker build -t guest-wifi guest_wifi
       - name: Check the guests' page is locked down
         run: |
+          set -o pipefail
           docker run --rm -v "$PWD/guest_wifi/tests:/app/tests:ro" -v "$PWD/guest_wifi/pytest.ini:/app/pytest.ini:ro" \
             guest-wifi sh -c "pip install -q pytest && python -m pytest -q -rs -p no:cacheprovider tests" | tee out.txt
           ! grep -q skipped out.txt
