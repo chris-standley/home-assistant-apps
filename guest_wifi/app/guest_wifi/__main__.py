@@ -1,20 +1,44 @@
-"""Entry point: read the app's options and start everything."""
+"""Entry point. This process holds the keys; the guests' page runs in another."""
 
 from __future__ import annotations
 
 import json
 import logging
 import os
+import socket
+import subprocess
 import sys
 import threading
+from pathlib import Path
 
 from .homeassistant import Entities, HomeAssistant
+from .http import Server
+from .rpc import answer_calls
+from .sandbox import USER
 from .service import Service
 from .store import Store
 from .unifi import UniFi
-from .web import GuestHandler, HostHandler, make_server
+from .web import HostHandler
 
 log = logging.getLogger("guest_wifi")
+
+
+def start_portal(service: Service, network: str, port: int = 8080) -> tuple[subprocess.Popen, socket.socket]:
+    """Start the guests' page as a user with no rights and an empty environment."""
+    ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    portal = subprocess.Popen(
+        [sys.executable, "-m", "guest_wifi.portal", str(theirs.fileno())],
+        env={"PYTHONPATH": str(Path(__file__).parent.parent), "PYTHONDONTWRITEBYTECODE": "1"},
+        cwd="/",
+        stdin=subprocess.DEVNULL,
+        pass_fds=[theirs.fileno()],
+        user=USER,
+        group=USER,
+        extra_groups=[],
+    )
+    theirs.close()
+    ours.sendall(json.dumps({"network": network, "durations": service.durations, "port": port}).encode())
+    return portal, ours
 
 
 def main() -> None:
@@ -26,6 +50,9 @@ def main() -> None:
         datefmt="%Y-%m-%d %H:%M:%S",
         stream=sys.stdout,
     )
+    # The API key and guests' names live here, out of the guest page's reach.
+    os.umask(0o077)
+    os.chmod(os.path.dirname(os.environ.get("OPTIONS_PATH", "/data/options.json")) or ".", 0o700)
     logging.getLogger("urllib3").setLevel(logging.WARNING)
 
     if not opts.get("unifi_api_key"):
@@ -46,11 +73,18 @@ def main() -> None:
         opts.get("durations") or ["3 hours", "1 day", "3 days", "1 week"],
         int(opts.get("away_after_minutes", 10)),
     )
-    host = make_server(HostHandler, service, 8099)
+    host = Server(("0.0.0.0", 8099), type("Handler", (HostHandler,), {"service": service}))
     for target, args in ((host.serve_forever, ()), (service.run, ()), (ha.listen, (service.answer,))):
         threading.Thread(target=target, args=args, daemon=True).start()
-    log.info("Ready")
-    make_server(GuestHandler, service, 8080, opts.get("network_name") or "Guest WiFi").serve_forever()
+    portal, line = start_portal(service, opts.get("network_name") or "Guest WiFi")
+    try:
+        answer_calls(line, service)
+    except OSError:
+        pass
+    portal.kill()
+    log.error("The guests' page stopped, so the app is stopping too; Home Assistant's watchdog will restart it")
+    logging.shutdown()
+    os._exit(1)
 
 
 if __name__ == "__main__":

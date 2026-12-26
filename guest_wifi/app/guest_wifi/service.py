@@ -7,8 +7,10 @@ import re
 import threading
 import time
 
+from .devices import KINDS, refine, with_article
 from .homeassistant import Entities, HomeAssistant
 from .store import Refused, Store
+from .text import clean_mac, clean_name
 from .unifi import UniFi, UniFiError, access, is_guest
 
 log = logging.getLogger(__name__)
@@ -82,15 +84,57 @@ class Service:
             return None
         return guest
 
-    def ask(self, mac: str, name: str, minutes: int) -> dict:
+    def guest_view(self, mac: str, ip: str) -> dict:
+        """What the guests' page should show this device."""
+        mac = clean_mac(mac) or ""
+        request = self.store.request_for(mac)
+        status = request["status"] if request else "ask"
+        if status in ("pending", "approving"):
+            return {"status": "waiting"}
+        if status == "denied":
+            return {"status": "denied"}
+        try:
+            if status == "approved":
+                if self._still_on(mac):
+                    return {"status": "connected", "duration": self.label(request["minutes"])}
+                status = "ask"
+            guest = self.recognise(mac, ip)
+        except UniFiError as err:
+            log.error("%s", err)
+            guest = None
+        return {"status": status, "guest": guest["name"] if guest else None}
+
+    def _still_on(self, mac: str) -> bool:
+        """An approval can be ended early, and then the guest may ask again."""
+        client = self.unifi.find(mac)
+        return client is None or access(self.unifi.client(client["id"])).get("authorized", True)
+
+    def guest_ask(self, mac: str, ip: str, name: str | None, minutes: int, device: str) -> dict:
+        """Take a request. Trusts nothing: a name of None means "you know me"."""
+        try:
+            mac = clean_mac(mac) or ""
+            if name is None:
+                guest = self.recognise(mac, ip)
+                name = guest["name"] if guest else ""
+            self.ask(mac, clean_name(name), minutes, device if device in KINDS else "unknown")
+        except Refused as err:
+            return {"error": str(err)}
+        except UniFiError as err:
+            log.error("%s", err)
+            return {"error": "The WiFi isn't responding. Please try again shortly."}
+        return {"error": ""}
+
+    def ask(self, mac: str, name: str, minutes: int, kind: str = "unknown") -> dict:
         if minutes not in [m for _, m in self.durations]:
             raise Refused("Please choose how long you'd like access for.")
         if not name:
             raise Refused("Please enter your name.")
-        if not self.find_device(mac, tries=4):
+        client = self.find_device(mac, tries=4)
+        if not client:
             raise Refused("We can't see your device on the guest WiFi yet. Please wait a moment and try again.")
+        kind = refine(kind, str(client.get("name") or client.get("hostname") or ""))
         known = self.store.guest_for(mac)
-        request, new = self.store.ask(mac, name, minutes)
+        request, new = self.store.ask(mac, name, minutes, kind)
         if new:
             if known and known["name"].casefold() == name.casefold():
                 note = "Has been before."
@@ -100,7 +144,9 @@ class Service:
                 note = "Known name, but on a new device."
             else:
                 note = "First visit."
-            sent = self.ha.ask(request, f"{name} would like WiFi for {self.label(minutes)}. {note}")
+            sent = self.ha.ask(
+                request, f"{name} would like WiFi for {self.label(minutes)} on {with_article(kind)}. {note}"
+            )
             log.info("%s (%s) asked for %s; %d phone(s) notified", name, mac, self.label(minutes), sent)
             self.publish()
         return request
@@ -130,7 +176,7 @@ class Service:
             self.publish()
             return True
         self.store.move(token, "approving", "approved")
-        self.store.remember(request["mac"], request["name"])
+        self.store.remember(request["mac"], request["name"], request["kind"])
         log.info("%s is on for %s", request["name"], self.label(request["minutes"]))
         self.poll()
         return True
@@ -193,9 +239,11 @@ class Service:
         for mac, row in list(self.here.items()):
             guest = self.store.guest_for(mac)
             key = guest["name"] if guest else f"Unnamed device ({row['label']})"
-            p = people.setdefault(key, {"name": key, "devices": 0, "since": row["since"], "expires": None, "macs": []})
+            p = people.setdefault(key, {"name": key, "devices": 0, "since": row["since"], "expires": None, "macs": [], "kinds": []})
             p["devices"] += 1
             p["macs"].append(mac)
+            if mac in self.store.kinds:
+                p["kinds"].append(KINDS[self.store.kinds[mac]])
             p["since"] = min(p["since"], row["since"])
             p["expires"] = max(filter(None, [p["expires"], row["expires"]]), default=None)
         return sorted(people.values(), key=lambda p: p["name"].casefold())
@@ -205,6 +253,7 @@ class Service:
             {
                 "name": p["name"],
                 "devices": p["devices"],
+                "device_types": p["kinds"],
                 "since": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(p["since"])),
                 "access_ends": p["expires"],
             }

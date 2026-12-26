@@ -39,10 +39,16 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build the image
         run: docker build -t guest-wifi guest_wifi
+      - name: Check the guests' page is locked down
+        run: |
+          docker run --rm -v "$PWD/guest_wifi/tests:/app/tests:ro" -v "$PWD/guest_wifi/pytest.ini:/app/pytest.ini:ro" \
+            guest-wifi sh -c "pip install -q pytest && python -m pytest -q -rs -p no:cacheprovider tests" | tee out.txt
+          ! grep -q skipped out.txt
       - name: Check it serves the guests' page
         run: |
           mkdir data && echo '{"unifi_url": "https://192.0.2.1"}' > data/options.json
           docker run -d --name gw -v "$PWD/data:/data" -p 8080:8080 guest-wifi
           for i in $(seq 1 20); do curl -fsS http://localhost:8080/health && break; sleep 1; done
           curl -fsS http://localhost:8080/ | grep -q "Guest WiFi"
-          docker logs gw
+          docker logs gw 2>&1 | tee log.txt
+          grep -q 'locked down' log.txt

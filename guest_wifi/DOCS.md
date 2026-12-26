@@ -50,8 +50,23 @@ content: >-
   {% else %}No guests are connected.{% endfor %}
 ```
 
+## How it's kept safe
+
+People who haven't been approved can reach this app, so it runs as two
+processes. The guests' page has no keys, runs as a user with no rights, and is
+blocked by the kernel from opening connections or starting programs. It can only
+ask the other process to look up a device or pass on a request, and that process
+checks everything it's sent. The page limits how many connections and requests
+each device can make. If it can't be locked down, the app won't start.
+
+Turn on **Watchdog** for this app: if the guests' page stops, so does the app,
+and the watchdog restarts it.
+
 ## Good to know
 
+- The device type comes from the guest's browser, helped by the name the device
+  gives UniFi. It's a hint, not proof. Some iPads describe themselves as Macs;
+  if UniFi has no name for one, it's shown as "Mac or iPad".
 - A device is recognised by its WiFi (MAC) address. Phones can use a rotating
   private address, particularly on open networks. When it changes, that guest
   is asked for their name again; the same name joins the same guest.

@@ -8,44 +8,14 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import secrets
 import threading
 import time
-import unicodedata
 from pathlib import Path
 
 PENDING_SECONDS = 30 * 60  # unanswered requests lapse; the guest can ask again
 DENIED_SECONDS = 10 * 60  # a refused device can't ask again for this long
 MAX_PENDING = 10
-NAME_LENGTH = 40
-
-_MAC = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
-
-
-def clean_mac(value: str) -> str | None:
-    mac = (value or "").strip().lower().replace("-", ":")
-    return mac if _MAC.match(mac) else None
-
-
-def clean_name(value: str) -> str:
-    """Reduce typed text to a plain name.
-
-    Names end up in notifications and on dashboards, where Markdown and links
-    would be live, so only letters, digits, spaces, hyphens, apostrophes and
-    full stops after initials are kept.
-    """
-    out = []
-    for ch in unicodedata.normalize("NFC", value or ""):
-        kind = unicodedata.category(ch)
-        if kind[0] in "LM" or kind == "Nd" or ch in "'’-.":
-            out.append(ch)
-        elif kind == "Zs" or ch in "\t\r\n":
-            out.append(" ")
-    text = re.sub(r"\.(?=\S)", "", "".join(out))
-    text = re.sub(r"\s+", " ", text).strip(" -.'’")
-    text = text[:NAME_LENGTH].strip()
-    return text if any(unicodedata.category(c)[0] == "L" for c in text) else ""
 
 
 class Refused(Exception):
@@ -59,6 +29,7 @@ class Store:
         self.lock = threading.RLock()
         self.guests: dict[str, dict] = {}
         self.devices: dict[str, str] = {}  # MAC address -> guest id
+        self.kinds: dict[str, str] = {}  # MAC address -> kind of device
         self.requests: dict[str, dict] = {}  # token -> request
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
@@ -67,6 +38,7 @@ class Store:
         self.guests = data.get("guests", {})
         self.devices = data.get("devices", {})
         self.requests = data.get("requests", {})
+        self.kinds = data.get("kinds", {})
 
     def save(self) -> None:
         with self.lock:
@@ -74,7 +46,7 @@ class Store:
             tmp = self.path.with_suffix(".tmp")
             tmp.write_text(
                 json.dumps(
-                    {"guests": self.guests, "devices": self.devices, "requests": self.requests},
+                    {"guests": self.guests, "devices": self.devices, "requests": self.requests, "kinds": self.kinds},
                     ensure_ascii=False,
                     indent=1,
                 ),
@@ -96,7 +68,7 @@ class Store:
         key = name.casefold()
         return next((g for g, v in self.guests.items() if v["name"].casefold() == key), None)
 
-    def remember(self, mac: str, name: str) -> None:
+    def remember(self, mac: str, name: str, kind: str = "unknown") -> None:
         """Tie a device to a guest. Someone's second device joins the same guest."""
         now = self.clock()
         with self.lock:
@@ -107,6 +79,7 @@ class Store:
             self.guests[gid]["last_visit"] = now
             old = self.devices.get(mac)
             self.devices[mac] = gid
+            self.kinds[mac] = kind
             if old and old != gid and old not in self.devices.values():
                 self.guests.pop(old, None)  # the device was renamed
             self.save()
@@ -117,6 +90,7 @@ class Store:
             macs = [m for m, g in self.devices.items() if g == gid]
             for mac in macs:
                 del self.devices[mac]
+                self.kinds.pop(mac, None)
             self.guests.pop(gid, None)
             self.requests = {t: r for t, r in self.requests.items() if r["mac"] not in macs}
             self.save()
@@ -146,7 +120,7 @@ class Store:
             rows = [dict(r) for r in self.requests.values() if r["status"] == "pending"]
             return sorted(rows, key=lambda r: r["changed"])
 
-    def ask(self, mac: str, name: str, minutes: int) -> tuple[dict, bool]:
+    def ask(self, mac: str, name: str, minutes: int, kind: str = "unknown") -> tuple[dict, bool]:
         """Record a request. Returns it, and whether it is new."""
         with self.lock:
             current = self.request_for(mac)
@@ -163,6 +137,7 @@ class Store:
                 "mac": mac,
                 "name": name,
                 "minutes": minutes,
+                "kind": kind,
                 "status": "pending",
                 "changed": self.clock(),
             }
