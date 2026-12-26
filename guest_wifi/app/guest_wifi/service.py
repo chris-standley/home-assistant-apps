@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import logging
-import re
 import threading
 import time
 
+from .children import Restrictions
 from .devices import KINDS, refine, with_article
+from .durations import Durations
 from .homeassistant import Entities, HomeAssistant
 from .store import Refused, Store
 from .text import clean_mac, clean_name
@@ -15,16 +16,7 @@ from .unifi import UniFi, UniFiError, access, is_guest
 
 log = logging.getLogger(__name__)
 
-UNITS = {"minute": 1, "hour": 60, "day": 1440, "week": 10080}
-
-
-def parse_duration(text: str) -> tuple[str, int]:
-    """'3 hours' -> ('3 hours', 180)"""
-    m = re.fullmatch(r"\s*(\d+)\s*(minute|hour|day|week)s?\s*", text, re.IGNORECASE)
-    minutes = int(m[1]) * UNITS[m[2].lower()] if m else 0
-    if not 1 <= minutes <= 1_000_000:
-        raise ValueError(f"Can't read the duration {text!r}; write it like '3 hours' or '1 week'")
-    return " ".join(text.split()), minutes
+WARN_AFTER = 10  # failed checks in a row, 30 seconds apart
 
 
 class Service:
@@ -36,21 +28,26 @@ class Service:
         entities: Entities,
         durations: list[str],
         away_after_minutes: int = 10,
+        furthest_days: int = 30,
         sleep=time.sleep,
     ):
         self.store = store
         self.unifi = unifi
         self.ha = ha
         self.entities = entities
-        self.durations = [parse_duration(d) for d in durations]
+        self.durations = Durations(durations, furthest_days)
         self.away_after = away_after_minutes * 60
         self.sleep = sleep
+        self.restrictions = Restrictions(unifi)
+        self._restricting = threading.Lock()
+        self.failed_checks = 0
         self.here: dict[str, dict] = {}  # MAC address -> what we last saw
         self.poll_error: str | None = None
         self._poll_lock = threading.Lock()
 
-    def label(self, minutes: int) -> str:
-        return next((text for text, m in self.durations if m == minutes), f"{minutes} minutes")
+    def describe(self, request: dict) -> str:
+        """'for 3 hours' or 'until the end of tomorrow'"""
+        return self.durations.describe(request["choice"], self.store.clock())
 
     # -- the guest's side -------------------------------------------------------
 
@@ -96,27 +93,28 @@ class Service:
         try:
             if status == "approved":
                 if self._still_on(mac):
-                    return {"status": "connected", "duration": self.label(request["minutes"])}
+                    return {"status": "connected", "duration": self.describe(request)}
                 status = "ask"
             guest = self.recognise(mac, ip)
         except UniFiError as err:
             log.error("%s", err)
             guest = None
-        return {"status": status, "guest": guest["name"] if guest else None}
+        child = bool(guest) and mac in self.store.children
+        return {"status": status, "guest": guest["name"] if guest else None, "child": child, **self.durations.offer(self.store.clock())}
 
     def _still_on(self, mac: str) -> bool:
         """An approval can be ended early, and then the guest may ask again."""
         client = self.unifi.find(mac)
         return client is None or access(self.unifi.client(client["id"])).get("authorized", True)
 
-    def guest_ask(self, mac: str, ip: str, name: str | None, minutes: int, device: str) -> dict:
+    def guest_ask(self, mac: str, ip: str, name: str | None, choice: str, device: str, child: bool) -> dict:
         """Take a request. Trusts nothing: a name of None means "you know me"."""
         try:
             mac = clean_mac(mac) or ""
             if name is None:
                 guest = self.recognise(mac, ip)
                 name = guest["name"] if guest else ""
-            self.ask(mac, clean_name(name), minutes, device if device in KINDS else "unknown")
+            self.ask(mac, clean_name(name), choice, device if device in KINDS else "unknown", child)
         except Refused as err:
             return {"error": str(err)}
         except UniFiError as err:
@@ -124,8 +122,8 @@ class Service:
             return {"error": "The WiFi isn't responding. Please try again shortly."}
         return {"error": ""}
 
-    def ask(self, mac: str, name: str, minutes: int, kind: str = "unknown") -> dict:
-        if minutes not in [m for _, m in self.durations]:
+    def ask(self, mac: str, name: str, choice: str, kind: str = "unknown", child: bool = False) -> dict:
+        if not self.durations.accepts(choice, self.store.clock()):
             raise Refused("Please choose how long you'd like access for.")
         if not name:
             raise Refused("Please enter your name.")
@@ -134,7 +132,7 @@ class Service:
             raise Refused("We can't see your device on the guest WiFi yet. Please wait a moment and try again.")
         kind = refine(kind, str(client.get("name") or client.get("hostname") or ""))
         known = self.store.guest_for(mac)
-        request, new = self.store.ask(mac, name, minutes, kind)
+        request, new = self.store.ask(mac, name, choice, kind, child)
         if new:
             if known and known["name"].casefold() == name.casefold():
                 note = "Has been before."
@@ -144,17 +142,22 @@ class Service:
                 note = "Known name, but on a new device."
             else:
                 note = "First visit."
+            if child:
+                note += " They said it's a child's device."
+            elif mac in self.store.children:
+                note += " It had child restrictions last time, but they didn't say it's a child's device."
             sent = self.ha.ask(
-                request, f"{name} would like WiFi for {self.label(minutes)} on {with_article(kind)}. {note}"
+                request, f"{name} would like WiFi {self.describe(request)} on {with_article(kind)}. {note}"
             )
-            log.info("%s (%s) asked for %s; %d phone(s) notified", name, mac, self.label(minutes), sent)
+            log.info("%s (%s) asked for access %s; %d phone(s) notified", name, mac, self.describe(request), sent)
             self.publish()
         return request
 
-    # -- the host's side --------------------------------------------------------
+    # -- the household's side ----------------------------------------------------
 
-    def answer(self, token: str, approved: bool) -> bool:
-        """Act on a tap. False if it was already answered or has lapsed."""
+    def answer(self, token: str, answer: str) -> bool:
+        """Act on "full", "child" or "deny". False if it's too late to answer."""
+        approved = answer in ("full", "child")
         request = self.store.move(token, "pending", "approving" if approved else "denied")
         if not request:
             log.info("Ignored an answer to a request that is no longer waiting")
@@ -165,10 +168,15 @@ class Service:
             self.publish()
             return True
         try:
+            minutes = self.durations.minutes(request["choice"], self.store.clock())
+            if minutes < 1:
+                raise UniFiError("the time they asked for has already passed")
             client = self.find_device(request["mac"], tries=3)
             if not client:
                 raise UniFiError("their device has left the WiFi")
-            self.unifi.authorize(client["id"], request["minutes"])
+            # Restrictions go on before access does. If they can't, nobody gets on.
+            self.restrict(request["mac"], answer == "child")
+            self.unifi.authorize(client["id"], minutes)
         except UniFiError as err:
             log.error("Couldn't let %s on: %s", request["name"], err)
             self.store.move(token, "approving", "lapsed")
@@ -177,9 +185,44 @@ class Service:
             return True
         self.store.move(token, "approving", "approved")
         self.store.remember(request["mac"], request["name"], request["kind"])
-        log.info("%s is on for %s", request["name"], self.label(request["minutes"]))
+        log.info("%s is on %s%s", request["name"], self.describe(request), " with child restrictions" if answer == "child" else "")
         self.poll()
         return True
+
+    def restrict(self, mac: str, child: bool) -> None:
+        """Put child restrictions on a device, or take them off."""
+        with self._restricting:
+            wanted = self.store.children | {mac} if child else self.store.children - {mac}
+            if child or wanted != self.store.children:
+                self.restrictions.apply(sorted(wanted))
+                self.store.set_child(mac, child)
+
+    def check_restrictions(self) -> None:
+        """Put back anything that was changed or deleted in UniFi."""
+        with self._restricting:
+            if self.store.children:
+                self.restrictions.apply(sorted(self.store.children))
+
+    def check_and_warn(self) -> None:
+        """Check the restrictions, and tell the household if they can't be kept on.
+
+        A few failures in a row are normal while UniFi restarts, so it waits for
+        about five minutes of them, then says so once.
+        """
+        try:
+            self.check_restrictions()
+        except Exception as err:  # noqa: BLE001 - whatever went wrong, it matters
+            self.failed_checks += 1
+            log.error("Couldn't check the child restrictions: %s", err)
+            if self.failed_checks == WARN_AFTER:
+                self.ha.tell(
+                    f"Child restrictions may not be working: {err}. "
+                    "Children's devices that are already on could be unfiltered."
+                )
+        else:
+            if self.failed_checks >= WARN_AFTER:
+                self.ha.tell("Child restrictions are working again.")
+            self.failed_checks = 0
 
     def disconnect(self, mac: str) -> None:
         client = self.unifi.find(mac)
@@ -189,8 +232,11 @@ class Service:
         self.publish()
 
     def forget(self, gid: str) -> None:
-        for mac in self.store.forget(gid):
-            self.disconnect(mac)
+        macs = [m for m, g in self.store.devices.items() if g == gid]
+        for mac in macs:
+            self.disconnect(mac)  # before any restrictions come off
+            self.restrict(mac, False)
+        self.store.forget(gid)
         self.publish()
 
     # -- who is here ------------------------------------------------------------
@@ -239,9 +285,10 @@ class Service:
         for mac, row in list(self.here.items()):
             guest = self.store.guest_for(mac)
             key = guest["name"] if guest else f"Unnamed device ({row['label']})"
-            p = people.setdefault(key, {"name": key, "devices": 0, "since": row["since"], "expires": None, "macs": [], "kinds": []})
+            p = people.setdefault(key, {"name": key, "devices": 0, "since": row["since"], "expires": None, "macs": [], "kinds": [], "child": False})
             p["devices"] += 1
             p["macs"].append(mac)
+            p["child"] = p["child"] or mac in self.store.children
             if mac in self.store.kinds:
                 p["kinds"].append(KINDS[self.store.kinds[mac]])
             p["since"] = min(p["since"], row["since"])
@@ -254,6 +301,7 @@ class Service:
                 "name": p["name"],
                 "devices": p["devices"],
                 "device_types": p["kinds"],
+                "child_restrictions": p["child"],
                 "since": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(p["since"])),
                 "access_ends": p["expires"],
             }
@@ -262,7 +310,11 @@ class Service:
         self.entities.publish(rows, len(self.store.pending()))
 
     def run(self, seconds: int = 30) -> None:
+        turn = 0
         while True:
+            if turn % 20 == 0 or self.failed_checks:
+                self.check_and_warn()
+            turn += 1
             try:
                 self.poll()
             except Exception:  # noqa: BLE001 - one bad answer mustn't stop the updates

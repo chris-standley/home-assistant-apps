@@ -11,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 API = "/proxy/network/integration/v1"
+FILTERS = "/proxy/network/v2/api/site/default/content-filtering"
 
 
 def serve(handler, **attrs):
@@ -38,6 +39,7 @@ class _Json(BaseHTTPRequestHandler):
 class FakeUniFi:
     def __init__(self):
         self.clients, self.actions, self.down = {}, [], False
+        self.filters, self.policies, self.no_filters, self.writes = {}, {}, False, []
         fake = self
 
         class H(_Json):
@@ -49,6 +51,16 @@ class FakeUniFi:
                 if self.headers.get("X-API-KEY") != "key":
                     return self.reply({}, 401)
                 path = url.path.removeprefix(API)
+                if url.path == FILTERS:
+                    return self.reply(list(fake.filters.values()), 403 if fake.no_filters else 200)
+                lists = {
+                    "/sites/s1/firewall/zones": [{"id": f"z-{n}", "name": n} for n in ("Internal", "External", "Hotspot")],
+                    "/sites/s1/firewall/policies": [{"id": "theirs", "name": "Block something"}, *fake.policies.values()],
+                    "/dpi/categories": [{"id": 3, "name": "Business"}, {"id": 11, "name": "Tunneling and proxy services"}],
+                }
+                if path in lists:
+                    off = int(q["offset"])
+                    return self.reply({"totalCount": len(lists[path]), "data": lists[path][off:]})
                 if path == "/sites":
                     return self.reply({"totalCount": 1, "data": [{"id": "s1", "name": "Default", "internalReference": "default"}]})
                 if path == "/sites/s1/clients":
@@ -63,6 +75,8 @@ class FakeUniFi:
                 return self.reply(c or {}, 200 if c else 404)
 
             def do_POST(self):
+                if FILTERS in self.path or "/firewall/policies" in self.path:
+                    return self.save("POST")
                 cid, body = self.path.split("/")[-2], self.body()
                 fake.actions.append((cid, body))
                 on = body["action"] == "AUTHORIZE_GUEST_ACCESS"
@@ -72,6 +86,27 @@ class FakeUniFi:
                 if on:
                     acc["authorization"] = {"expiresAt": "2026-12-27T18:00:00Z"}
                 self.reply({})
+
+            def do_PUT(self):
+                self.save("PUT")
+
+            def do_DELETE(self):
+                self.save("DELETE")
+
+            def save(self, method):
+                if fake.no_filters and FILTERS in self.path:
+                    return self.reply({}, 403)
+                shelf, key = (fake.filters, "_id") if FILTERS in self.path else (fake.policies, "id")
+                fake.writes.append(method)
+                ref = self.path.rsplit("/", 1)[-1]
+                if method == "DELETE":
+                    del shelf[ref]
+                    return self.reply({})
+                if method == "POST":
+                    ref = f"n{len(fake.writes)}"
+                body = self.body()
+                shelf[ref] = {**body, key: ref, "index": 10000}
+                self.reply(shelf[ref])
 
         self.server, self.url = serve(H)
 

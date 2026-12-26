@@ -3,13 +3,15 @@
 ## Before you start
 
 - UniFi Network 9.1 or later, with a guest WiFi network.
-- Port 80 free on the Home Assistant host.
+- Port 80 free on the Home Assistant machine.
 - The Mosquitto broker app and the MQTT integration, for the entities.
 
 ## 1. Set up the app
 
 1. In UniFi Network, open **Integrations** (it may be under **Settings →
-   Control Plane**) and create an API key.
+   Control Plane**) and create an API key. A key can do whatever the admin who
+   made it can, so make it from a separate local admin that only manages Network.
+   A view-only admin isn't enough, because the app has to let guests on.
 2. On this app's **Configuration** tab, enter the console address, the API key
    and the phones to notify, e.g. `mobile_app_my_phone`.
 3. Start the app. The log should say "Listening for approvals from Home
@@ -20,10 +22,11 @@
 1. Go to **Clients → Hotspot → Landing Page**. Under authentication methods,
    turn off the current one, select **External Portal Server** and enter the IP
    address of Home Assistant.
-2. In the same place, add that IP address to **Pre-Authorization Allowances**,
-   or guests can't load the page.
-3. If your firewall rules block guests from Home Assistant's network, allow the
-   guest network to reach Home Assistant's IP address on **TCP port 80 only**.
+2. Add two firewall policies, in this order: allow the guest network to reach Home
+   Assistant's IP address on **TCP port 80**, then block it from everything else
+   on that address.
+3. If guests still can't load the page, add the address to **Pre-Authorization
+   Allowances**. The block policy keeps the other ports closed.
 
 To go back, reselect the previous authentication method.
 
@@ -50,6 +53,31 @@ content: >-
   {% else %}No guests are connected.{% endfor %}
 ```
 
+## Children's devices
+
+Guests can tick "This is a child's device", and you can approve any request with
+child restrictions whether they ticked it or not. You can also add or remove
+them later on the app's page. Restrictions go on before access does; if UniFi
+won't apply them, the device isn't let on.
+
+The app creates a content filter and up to four firewall policies in UniFi, all
+named "Guest WiFi app: children's devices". They apply only to those devices:
+
+- adult and harmful sites are blocked, with Safe Search on for Google, Bing and
+  YouTube (UniFi's Family filter);
+- other DNS services are blocked, including the well-known encrypted ones and
+  Apple's Private Relay, so lookups have to go through that filter;
+- the usual VPN ports, and UniFi's VPN and proxy category, are blocked.
+
+This is a good barrier, not a perfect one. A VPN dressed up as ordinary web
+traffic can get through, mobile data isn't covered, and a phone that changes its
+private WiFi address appears as a new device, which needs approving again.
+
+Don't rename the filter or policies. The app checks them every ten minutes and
+puts back anything that has changed. If it can't for about five minutes, it
+notifies your phones. The filter uses the same API as UniFi's own
+pages, which Ubiquiti doesn't document, so an update could break it.
+
 ## How it's kept safe
 
 People who haven't been approved can reach this app, so it runs as two
@@ -70,6 +98,9 @@ and the watchdog restarts it.
 - A device is recognised by its WiFi (MAC) address. Phones can use a rotating
   private address, particularly on open networks. When it changes, that guest
   is asked for their name again; the same name joins the same guest.
+- Guests choose when access ends. Each day runs to midnight at the end of it, and
+  days that would repeat today or tomorrow are left out. Change the list with
+  **Durations to offer**.
 - Every visit needs approval, and access ends when the chosen time runs out.
 - Unanswered requests lapse after 30 minutes. A refused device can't ask again
   for 10 minutes.

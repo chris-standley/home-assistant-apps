@@ -19,7 +19,10 @@ configuration:
     description: Companion app notify actions, e.g. mobile_app_my_phone
   durations:
     name: Durations to offer
-    description: Written like "3 hours", "1 day" or "2 weeks". The first is preselected.
+    description: Any of "today", "tomorrow", a weekday, "choose date", or a length such as "3 hours". Days run to midnight.
+  furthest_days:
+    name: Furthest date guests can choose
+    description: Days from today, for "choose date".
   away_after_minutes:
     name: Minutes before a guest counts as gone
     description: Phones drop off WiFi while asleep, so don't set this too low.

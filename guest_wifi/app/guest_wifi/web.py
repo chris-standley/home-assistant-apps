@@ -1,4 +1,4 @@
-"""The hosts' page, shown inside Home Assistant."""
+"""The household's page, shown inside Home Assistant."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ def when(stamp: str) -> str:
         return stamp
 
 
-class HostHandler(Base):
+class HomeHandler(Base):
     """Shown inside Home Assistant, which has already checked who is signed in."""
 
     service: Service
@@ -47,12 +47,16 @@ class HostHandler(Base):
         what = form.get("do", "")
         error = ""
         try:
-            if what in ("approve", "deny"):
-                if not self.service.answer(form.get("token", ""), what == "approve"):
+            if what in ("full", "child", "deny"):
+                if not self.service.answer(form.get("token", ""), what):
                     error = "That request had already been answered."
             elif what == "disconnect":
                 for mac in filter(None, map(clean_mac, form.get("macs", "").split(","))):
                     self.service.disconnect(mac)
+            elif what in ("restrict", "unrestrict"):
+                for mac in filter(None, map(clean_mac, form.get("macs", "").split(","))):
+                    self.service.restrict(mac, what == "restrict")
+                self.service.publish()
             elif what == "forget":
                 self.service.forget(form.get("guest", ""))
         except UniFiError as err:
@@ -75,8 +79,15 @@ class HostHandler(Base):
         out.append("<h2>Waiting for approval</h2>")
         for r in pending:
             out.append(
-                f'<div class="row"><strong>{e(r["name"])}</strong> would like {e(svc.label(r["minutes"]))} on {e(with_article(r["kind"]))}<br>'
-                + button("Approve", do="approve", token=r["token"])
+                f'<div class="row"><strong>{e(r["name"])}</strong> would like WiFi {e(svc.describe(r))} on {e(with_article(r["kind"]))}{". It's a child's device" if r["child"] else ""}<br>'
+                + "".join(
+                    button(text, i > 0, do=do, token=r["token"])
+                    for i, (do, text) in enumerate(
+                        [("child", "Approve with child restrictions"), ("full", "Approve without restrictions")]
+                        if r["child"]
+                        else [("full", "Approve"), ("child", "Approve as child's device")]
+                    )
+                )
                 + button("Deny", True, do="deny", token=r["token"])
                 + "</div>"
             )
@@ -88,7 +99,12 @@ class HostHandler(Base):
             ends = f'Access ends {e(when(p["expires"]))}' if p["expires"] else "No end time"
             count = ", ".join(p["kinds"]) or ("1 device" if p["devices"] == 1 else f'{p["devices"]} devices')
             out.append(
-                f'<div class="row"><strong>{e(p["name"])}</strong><br><span class="soft">{count}. {ends}</span><br>'
+                f'<div class="row"><strong>{e(p["name"])}</strong><br><span class="soft">{count}. {ends}{". Child restrictions on" if p["child"] else ""}</span><br>'
+                + (
+                    button("Remove child restrictions", True, do="unrestrict", macs=",".join(p["macs"]))
+                    if p["child"]
+                    else button("Add child restrictions", True, do="restrict", macs=",".join(p["macs"]))
+                )
                 + button("Disconnect", True, do="disconnect", macs=",".join(p["macs"]))
                 + "</div>"
             )

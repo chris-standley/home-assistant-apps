@@ -1,7 +1,7 @@
 # Home Assistant app configuration for Guest WiFi
 # Docs: https://developers.home-assistant.io/docs/apps/configuration
 name: Guest WiFi
-version: "0.1.0"
+version: "0.2.0"
 slug: guest_wifi
 description: >-
   A sign-in page for your UniFi guest WiFi. Visitors give their name and how
@@ -16,13 +16,13 @@ startup: application
 boot: auto
 init: true
 
-# The hosts' page: approve, disconnect or forget guests from the sidebar.
+# The household's page: approve, disconnect or forget guests from the sidebar.
 ingress: true
 ingress_port: 8099
 panel_icon: mdi:wifi-lock-open
 panel_title: Guest WiFi
 
-# The guests' page. UniFi sends guests to port 80, so nothing else on the host
+# The guests' page. UniFi sends guests to port 80, so nothing else on the machine
 # may use it (e.g. Nginx Proxy Manager).
 ports:
   8080/tcp: 80
@@ -42,10 +42,12 @@ options:
   network_name: Guest WiFi
   notify: []
   durations:
-    - 3 hours
-    - 1 day
-    - 3 days
-    - 1 week
+    - today
+    - tomorrow
+    - friday
+    - monday
+    - choose date
+  furthest_days: 30
   away_after_minutes: 10
   log_level: info
 schema:
@@ -57,6 +59,7 @@ schema:
   notify:
     - str
   durations:
-    - match(^\s*\d+\s*(minute|hour|day|week)s?\s*$)
+    - match((?i)^\s*(today|tomorrow|(mon|tues|wednes|thurs|fri|satur|sun)day|choose date|\d+\s*(minute|hour|day|week)s?)\s*$)
+  furthest_days: int(1,60)
   away_after_minutes: int(1,120)
   log_level: list(debug|info|warning|error)
